@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS2 Demo Analyzer · 分析</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="hud-page">
+
+<!-- ============================== top scoreboard -->
+<header class="hud-bar">
+  <div class="team t">
+    <div class="team-logo" id="logoT"><img alt=""><span class="tag">T</span></div>
+    <div class="team-meta"><b id="teamT">T</b><span class="muted" id="teamTSide">terrorist</span></div>
+    <span class="score" id="scoreT">0</span>
+  </div>
+  <div class="hud-center">
+    <div class="clock" id="hudClock">--:--</div>
+    <div class="round-line"><span id="hudRound">ROUND -</span><i>·</i><span id="hudMap" class="muted">map</span><i>·</i><span id="hudRounds" class="muted">0 rounds</span></div>
+  </div>
+  <div class="team ct">
+    <span class="score" id="scoreCT">0</span>
+    <div class="team-meta"><b id="teamCT">CT</b><span class="muted" id="teamCTSide">counter-terrorist</span></div>
+    <div class="team-logo" id="logoCT"><img alt=""><span class="tag">CT</span></div>
+  </div>
+</header>
+
+<main class="hud-main">
+  <!-- ============================ left players -->
+  <aside class="side-col" id="sideT"></aside>
+
+  <!-- ============================ center: charts 70% | coach 30% -->
+  <section class="stage">
+    <div class="charts">
+      <nav class="tabs" id="tabs">
+        <button data-tab="heatmap" class="active">热力图</button>
+        <button data-tab="economy">经济账本</button>
+        <button data-tab="matrix">对枪矩阵</button>
+        <button data-tab="radar">雷达对比</button>
+        <button data-tab="path">走位与道具</button>
+      </nav>
+
+      <div class="panel" data-panel="heatmap">
+        <div class="panel-bar">
+          <div class="seg" id="heatMode">
+            <button data-mode="density" class="active">位置密度</button>
+            <button data-mode="fight">交火点</button>
+            <button data-mode="death">死亡点</button>
+          </div>
+          <label class="inline">队伍
+            <select id="heatSide"><option value="all">全部</option><option value="T">T</option><option value="CT">CT</option></select>
+          </label>
+          <label class="inline">选手
+            <select id="heatPlayer"><option value="all">全部</option></select>
+          </label>
+          <span class="hint" id="heatHint"></span>
+        </div>
+        <div class="canvas-stage"><canvas id="heatCanvas" width="1024" height="1024"></canvas></div>
+      </div>
+
+      <div class="panel" data-panel="economy" hidden>
+        <div class="panel-bar">
+          <span class="hint">点表头排序；左侧红条 = 低于全场均值的经济效率</span>
+          <span class="hint" id="ecoHint"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="grid" id="ecoTable">
+            <thead><tr>
+              <th data-k="num">回合</th>
+              <th data-k="winner">胜方</th>
+              <th data-k="buyT">T 买枪</th>
+              <th data-k="buyCT">CT 买枪</th>
+              <th data-k="eqT">T 装备值</th>
+              <th data-k="eqCT">CT 装备值</th>
+              <th data-k="spendT">T 投入</th>
+              <th data-k="spendCT">CT 投入</th>
+              <th data-k="effT">T 效率</th>
+              <th data-k="effCT">CT 效率</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel" data-panel="matrix" hidden>
+        <div class="panel-bar">
+          <span class="hint">行 = T 选手，列 = CT 选手；红＝T 方对位占优，蓝＝CT 方占优；点格子看交手明细</span>
+        </div>
+        <div class="matrix-wrap">
+          <div class="matrix" id="matrix"></div>
+          <div class="matrix-detail" id="matrixDetail"><p class="muted">点一个格子查看交火明细。</p></div>
+        </div>
+      </div>
+
+      <div class="panel" data-panel="radar" hidden>
+        <div class="panel-bar">
+          <label class="inline">选手 A <select id="radarA"></select></label>
+          <label class="inline">选手 B <select id="radarB"></select></label>
+          <button class="ghost small" id="radarExport">导出 PNG</button>
+          <span class="hint">六维按本场 10 人 min-max 归一</span>
+        </div>
+        <div class="canvas-stage"><canvas id="radarCanvas" width="620" height="620"></canvas></div>
+      </div>
+
+      <div class="panel" data-panel="path" hidden>
+        <div class="panel-bar">
+          <label class="inline">回合 <select id="pathRound"></select></label>
+          <button class="primary small" id="pathPlay">播放</button>
+          <label class="inline">速度
+            <select id="pathSpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+          </label>
+          <input id="pathScrub" class="scrub" type="range" min="0" max="100" step="0.1" value="0">
+          <span id="pathClock" class="hint clock-sm">0.0s</span>
+          <span class="hint" id="pathHint">按回合载入 2 Hz 轨迹</span>
+        </div>
+        <div class="canvas-stage"><canvas id="pathCanvas" width="1024" height="1024"></canvas></div>
+        <div class="grenade-list" id="grenadeList"></div>
+      </div>
+    </div>
+
+    <!-- ============================ persistent AI coach (30%) -->
+    <aside class="coach" id="coach">
+      <div class="coach-head">
+        <div class="coach-title">AI 教练 <span class="hint" id="aiSource">规则引擎</span></div>
+        <div class="coach-actions">
+          <div class="seg tone" id="toneSeg">
+            <button data-tone="coach" class="active">严肃教练</button>
+            <button data-tone="roast">毒舌解说</button>
+          </div>
+          <button class="ghost small" id="aiRun">重新生成</button>
+          <button class="ghost small" id="aiSettingsBtn">设置</button>
+        </div>
+      </div>
+      <div class="live" id="coachLive">
+        <div class="live-head"><span class="live-tag">当前局势</span><span class="hint" id="liveMeta"></span></div>
+        <p id="liveText">拖动时间轴或选回合，这里会实时点评。</p>
+      </div>
+      <div class="findings" id="aiFindings"></div>
+      <div class="story" id="coachStory">
+        <div class="story-head">
+          <span class="story-tag">恩怨情仇</span>
+          <label class="inline">主角 <select id="storyPlayer"></select></label>
+        </div>
+        <p class="story-line" id="storyRivals">—</p>
+        <div class="title-badge">
+          <span class="title-label">抽象称号</span>
+          <b id="storyTitle">—</b>
+          <small id="storyTitleWhy"></small>
+        </div>
+        <button class="primary small share-btn" id="shareBtn">分享战报（1080×1920）</button>
+      </div>
+      <div class="coach-foot">
+        <span class="hint" id="llmState">未配置（规则模板）</span>
+        <span class="hint" id="coachPinned"></span>
+      </div>
+      <div class="ai-settings" id="aiSettings" hidden>
+        <p class="muted">BYOK：填你自己的 OpenAI 兼容接口。Key 只存在本浏览器 localStorage，经本地后端转发，不写入磁盘。</p>
+        <label class="field"><span>Base URL</span><input id="llmBase" placeholder="https://api.deepseek.com/v1" spellcheck="false"></label>
+        <label class="field"><span>模型</span><input id="llmModel" placeholder="deepseek-chat" spellcheck="false"></label>
+        <label class="field"><span>API Key</span><input id="llmKey" type="password" placeholder="sk-..." spellcheck="false"></label>
+        <div class="row"><button class="primary small" id="llmSave">保存</button><button class="ghost small" id="llmClear">清除</button></div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ============================ right players -->
+  <aside class="side-col" id="sideCT"></aside>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/static/replay.js"></script>
+</body>
+</html>

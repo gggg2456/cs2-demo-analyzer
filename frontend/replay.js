@@ -1,0 +1,1506 @@
+/* CS2 Demo Analyzer - analysis page: HUD, charts, AI coach. No frameworks. */
+const $ = (id) => document.getElementById(id);
+const SIDE_COLOR = { T: "#f4c33c", CT: "#4ea1ff" };
+const RADAR = 1024;
+
+const state = {
+  boot: null, replay: null, players: [], bySteam: new Map(),
+  tab: "heatmap", heatMode: "density", heatSide: "all", heatPlayer: "all",
+  radarA: null, radarB: null,
+  pathRound: 1, pathDetail: null, pathT: 0, pathPlaying: false, pathSpeed: 1, pathRaf: 0,
+  currentRound: 1, currentFrameIndex: 0,
+  findings: [], llmConfigured: false,
+  tone: "coach", live: { round: null, at: 0, text: "" },
+};
+
+const radarImg = new Image();
+let radarReady = false;
+
+/* ------------------------------------------------------------------ utils */
+function toast(msg, ms = 3400) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.hidden = true; }, ms);
+}
+function money(v) {
+  if (v === null || v === undefined) return "—";
+  return v >= 1000 ? `$${(v / 1000).toFixed(1)}k` : `$${v}`;
+}
+function initials(name) {
+  const s = (name || "?").trim();
+  return s.slice(0, 2).toUpperCase();
+}
+function hashColor(str) {
+  let h = 0;
+  for (let i = 0; i < (str || "").length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  return `hsl(${h % 360} 55% 45%)`;
+}
+async function api(path, opt) {
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+/* ------------------------------------------------------------------ avatars */
+function mountAvatar(box, p) {
+  box.innerHTML = "";
+  box.style.background = hashColor(p.name || p.steamid || "?");
+  box.textContent = initials(p.name);
+  const src = p.photo || (p.steamid ? `/api/avatar/${p.steamid}` : null);
+  if (!src) return;
+  const img = new Image();
+  let settled = false;
+  const fail = () => { if (!settled) { settled = true; img.remove(); } };
+  img.onload = () => {
+    if (settled || !img.naturalWidth) return;
+    settled = true;
+    box.textContent = "";
+    box.appendChild(img);
+  };
+  img.onerror = fail;
+  img.src = src;
+  setTimeout(() => { if (!settled && (!img.complete || !img.naturalWidth)) fail(); }, 6000);
+}
+
+/* ------------------------------------------------------------------ load */
+async function boot() {
+  let bootInfo = null;
+  try { bootInfo = JSON.parse(sessionStorage.getItem("cs2run") || "null"); } catch (e) { bootInfo = null; }
+  if (!bootInfo || !bootInfo.runId) {
+    const pending = sessionStorage.getItem("cs2run_boot");
+    if (!pending) { location.href = "/"; return; }
+    bootInfo = JSON.parse(pending);
+  }
+  state.boot = bootInfo;
+  const replay = await api(`/api/replay/${bootInfo.runId}`);
+  state.replay = replay;
+  state.players = replay.players || [];
+  state.bySteam = new Map(state.players.map((p) => [p.steamid, p]));
+  state.radarA = state.players[0]?.steamid || null;
+  state.radarB = state.players[5]?.steamid || state.players[1]?.steamid || null;
+
+  renderHeader();
+  renderPlayerCards();
+  if (replay.radar) {
+    radarImg.onload = () => { radarReady = true; drawHeatmap(); drawPath(); };
+    radarImg.onerror = () => { radarReady = false; drawHeatmap(); drawPath(); };
+    radarImg.src = replay.radar.image;
+  }
+  fillSelectors();
+  renderEconomy();
+  renderMatrix();
+  renderRadar();
+  initPath();
+  initStory();
+  $("shareBtn")?.addEventListener("click", sharePoster);
+  state.tone = localStorage.getItem("cs2tone") === "roast" ? "roast" : "coach";
+  document.querySelectorAll("#toneSeg button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tone === state.tone);
+  });
+  $("coachLive")?.classList.toggle("roast", state.tone === "roast");
+  renderLive();
+  runAI();
+}
+
+/* ------------------------------------------------------------------ header + cards */
+function applyTeamBadge(side) {
+  const box = document.getElementById(side === "T" ? "logoT" : "logoCT");
+  if (!box) return;
+  const team = state.replay.teams?.[side] || {};
+  const img = box.querySelector("img");
+  const tag = box.querySelector(".tag");
+  const reset = () => {
+    box.classList.remove("has-logo");
+    img.style.display = "none";
+    img.removeAttribute("src");
+    if (tag) tag.style.display = "";
+  };
+  reset();
+  if (team.color) document.documentElement.style.setProperty(`--team-${side.toLowerCase()}`, team.color);
+  if (!team.logo) return;
+  img.onload = () => {
+    if (!img.naturalWidth) return reset();
+    box.classList.add("has-logo");
+    img.style.display = "block";
+    if (tag) tag.style.display = "none";
+  };
+  img.onerror = reset;
+  img.src = team.logo;
+  setTimeout(() => { if (!img.complete || !img.naturalWidth) reset(); }, 2500);
+}
+
+function renderHeader() {
+  const r = state.replay;
+  const tTeam = r.teams?.T || {};
+  const ctTeam = r.teams?.CT || {};
+  $("teamT").textContent = tTeam.name || "Terrorists";
+  $("teamCT").textContent = ctTeam.name || "Counter-Terrorists";
+  const inf = r.teamInference || {};
+  $("teamTSide").textContent = inf.T ? `推断 ${inf.T.votes}/5 人命中` : "terrorist";
+  $("teamCTSide").textContent = inf.CT ? `推断 ${inf.CT.votes}/5 人命中` : "counter-terrorist";
+  $("scoreT").textContent = r.teams?.T?.score ?? 0;
+  $("scoreCT").textContent = r.teams?.CT?.score ?? 0;
+  $("hudRound").textContent = `ROUND ${r.meta?.roundCount ?? 0}`;
+  $("hudMap").textContent = (r.map || "").replace(/^de_/, "").toUpperCase();
+  $("hudRounds").textContent = `${r.meta?.durationSec ?? 0}s · ${r.tickRate ?? "?"} tick`;
+  $("hudClock").textContent = `${r.teams?.T?.score ?? 0} : ${r.teams?.CT?.score ?? 0}`;
+  applyTeamBadge("T");
+  applyTeamBadge("CT");
+}
+
+function renderPlayerCards() {
+  const mk = (host, side) => {
+    host.innerHTML = "";
+    state.players.filter((p) => p.side === side).forEach((p) => {
+      const card = document.createElement("div");
+      card.className = `pcard ${side.toLowerCase()}`;
+      card.dataset.steamid = p.steamid;
+      const av = document.createElement("div");
+      av.className = "avatar";
+      const who = document.createElement("div");
+      who.className = "who";
+      who.innerHTML = `<b>${p.name || "?"}</b><span class="muted">ADR ${p.adr ?? 0} · KAST ${p.kast ?? 0}%</span>`;
+      const kd = document.createElement("div");
+      kd.className = "kd";
+      kd.innerHTML = `<b>${p.kills ?? 0}</b> / ${p.deaths ?? 0}<span>K / D</span>`;
+      card.append(av, who, kd);
+      host.appendChild(card);
+      mountAvatar(av, p);
+    });
+  };
+  mk($("sideT"), "T");
+  mk($("sideCT"), "CT");
+}
+
+/* ------------------------------------------------------------------ tabs */
+$("tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-tab]");
+  if (!btn) return;
+  state.tab = btn.dataset.tab;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b === btn));
+  document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.dataset.panel !== state.tab; });
+  if (state.tab === "heatmap") drawHeatmap();
+  if (state.tab === "radar") renderRadar();
+  if (state.tab === "path") {
+    // never reload / reset here: only redraw the frame the user was already on
+    if (state.pathDetail && state.pathDetail.round === state.pathRound) {
+      drawPath();
+      requestAnimationFrame(drawPath);
+    } else {
+      loadRoundDetail(state.pathRound);
+    }
+  }
+});
+
+/* ------------------------------------------------------------------ heatmap */
+function fillSelectors() {
+  const heat = $("heatPlayer");
+  state.players.forEach((p) => {
+    const o = document.createElement("option");
+    o.value = p.steamid;
+    o.textContent = `${p.side} · ${p.name}`;
+    heat.appendChild(o);
+  });
+  const a = $("radarA"), b = $("radarB");
+  state.players.forEach((p) => {
+    for (const sel of [a, b]) {
+      const o = document.createElement("option");
+      o.value = p.steamid;
+      o.textContent = `${p.side} · ${p.name}`;
+      sel.appendChild(o);
+    }
+  });
+  if (state.radarA) a.value = state.radarA;
+  if (state.radarB) b.value = state.radarB;
+}
+
+function heatPoints() {
+  const side = $("heatSide").value;
+  const who = $("heatPlayer").value;
+  const pts = [];
+  const pass = (p) => (side === "all" || p.side === side) && (who === "all" || p.steamid === who);
+  const idxAllowed = new Set(state.players.filter(pass).map((p, i) => state.players.indexOf(p)));
+  if (state.heatMode === "density") {
+    (state.replay.positions || []).forEach((rp) => {
+      rp.frames.forEach((f) => {
+        f.rows.forEach((row) => {
+          if (idxAllowed.has(row[0]) && row[4]) pts.push([row[1], row[2]]);
+        });
+      });
+    });
+  } else {
+    const key = state.heatMode === "fight" ? "vpx" : "vpx";
+    (state.replay.kills || []).forEach((k) => {
+      const a = state.bySteam.get(k.attackerSteamid);
+      const v = state.bySteam.get(k.victimSteamid);
+      const relevant = (a && pass(a)) || (v && pass(v));
+      if (!relevant) return;
+      if (state.heatMode === "fight") {
+        if (k.apx && k.vpx) pts.push([(k.apx[0] + k.vpx[0]) / 2, (k.apx[1] + k.vpx[1]) / 2]);
+        else if (k[key]) pts.push(k[key]);
+      } else if (k.vpx) {
+        pts.push(k.vpx);
+      }
+    });
+  }
+  return pts;
+}
+
+function drawHeatmap() {
+  const cv = $("heatCanvas");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (radarReady) ctx.drawImage(radarImg, 0, 0, RADAR, RADAR);
+  else {
+    ctx.fillStyle = "#06090e";
+    ctx.fillRect(0, 0, RADAR, RADAR);
+    ctx.strokeStyle = "#16202c";
+    for (let i = 1; i < 12; i++) {
+      const p = (i * RADAR) / 12;
+      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, RADAR); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(RADAR, p); ctx.stroke();
+    }
+  }
+  const pts = heatPoints();
+  $("heatHint").textContent = `${pts.length} 个采样点 · ${state.heatMode === "density" ? "位置密度" : state.heatMode === "fight" ? "交火点" : "死亡点"}`;
+  if (!pts.length) return;
+
+  const G = 128;
+  const grid = new Float32Array(G * G);
+  let max = 0;
+  pts.forEach(([x, y]) => {
+    const gx = Math.floor((x / RADAR) * G), gy = Math.floor((y / RADAR) * G);
+    if (gx < 0 || gy < 0 || gx >= G || gy >= G) return;
+    grid[gy * G + gx] += 1;
+    max = Math.max(max, grid[gy * G + gx]);
+  });
+  // blur 3x3 twice for a denser look
+  for (let pass = 0; pass < 2; pass++) {
+    const copy = grid.slice();
+    for (let y = 1; y < G - 1; y++) {
+      for (let x = 1; x < G - 1; x++) {
+        let s = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += copy[(y + dy) * G + x + dx];
+        grid[y * G + x] = s / 9;
+      }
+    }
+  }
+  const off = document.createElement("canvas");
+  off.width = G; off.height = G;
+  const octx = off.getContext("2d");
+  const img = octx.createImageData(G, G);
+  const peak = Math.max(0.15, max / 9);
+  for (let i = 0; i < G * G; i++) {
+    const v = Math.min(1, grid[i] / peak);
+    const [r, g, b] = palette(v);
+    img.data[i * 4] = r;
+    img.data[i * 4 + 1] = g;
+    img.data[i * 4 + 2] = b;
+    img.data[i * 4 + 3] = Math.round(235 * Math.pow(v, 0.75));
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, 0, 0, RADAR, RADAR);
+  ctx.restore();
+  drawLandmarks(ctx);
+}
+
+function palette(v) {
+  // transparent-blue-green-yellow-red ramp
+  const stops = [[0, 30, 60, 160], [0.35, 30, 170, 160], [0.6, 220, 210, 60], [0.8, 240, 130, 40], [1, 235, 60, 50]];
+  for (let i = 1; i < stops.length; i++) {
+    if (v <= stops[i][0]) {
+      const [t0, r0, g0, b0] = stops[i - 1];
+      const [t1, r1, g1, b1] = stops[i];
+      const k = (v - t0) / Math.max(1e-6, t1 - t0);
+      return [r0 + (r1 - r0) * k, g0 + (g1 - g0) * k, b0 + (b1 - b0) * k];
+    }
+  }
+  return stops[stops.length - 1].slice(1);
+}
+
+function drawLandmarks(ctx) {
+  const lm = state.replay.radar?.landmarks || {};
+  Object.entries(lm).forEach(([name, [x, y]]) => {
+    ctx.fillStyle = "rgba(255,255,255,.62)";
+    ctx.font = "700 22px Segoe UI";
+    ctx.textAlign = "center";
+    ctx.fillText(name === "bombA" ? "A" : "B", x, y);
+  });
+}
+
+["heatSide", "heatPlayer"].forEach((id) => {
+  $(id).addEventListener("change", () => {
+    state.heatSide = $("heatSide").value;
+    state.heatPlayer = $("heatPlayer").value;
+    drawHeatmap();
+  });
+});
+document.querySelectorAll("#heatMode button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll("#heatMode button").forEach((x) => x.classList.toggle("active", x === b));
+    state.heatMode = b.dataset.mode;
+    drawHeatmap();
+  };
+});
+
+/* ------------------------------------------------------------------ economy */
+const ecoKeys = ["num", "winner", "buyT", "buyCT", "eqT", "eqCT", "spendT", "spendCT", "effT", "effCT"];
+const ecoLabel = { pistol: "手枪局", eco: "经济局", force: "强起", full: "满编" };
+let ecoSort = { key: "num", asc: true };
+
+function ecoRows() {
+  return (state.replay.rounds || []).map((r) => ({
+    num: r.num, winner: r.winner,
+    buyT: r.T?.buy, buyCT: r.CT?.buy,
+    eqT: r.T?.equipment ?? 0, eqCT: r.CT?.equipment ?? 0,
+    spendT: r.T?.spend ?? 0, spendCT: r.CT?.spend ?? 0,
+    effT: r.T?.efficiency ?? 0, effCT: r.CT?.efficiency ?? 0,
+  }));
+}
+
+function renderEconomy() {
+  const rows = ecoRows();
+  const effs = rows.flatMap((r) => [r.effT, r.effCT]).filter((v) => v > 0);
+  const avg = effs.reduce((a, b) => a + b, 0) / Math.max(1, effs.length);
+  rows.sort((a, b) => {
+    const k = ecoSort.key;
+    const va = a[k], vb = b[k];
+    const cmp = typeof va === "number" ? va - vb : String(va).localeCompare(String(vb));
+    return ecoSort.asc ? cmp : -cmp;
+  });
+  const tb = $("ecoTable").querySelector("tbody");
+  tb.innerHTML = "";
+  rows.forEach((r) => {
+    const tr = document.createElement("tr");
+    const cell = (v, cls = "") => `<td class="${cls}">${v}</td>`;
+    tr.innerHTML = [
+      cell(r.num),
+      `<td class="win-${r.winner}">${r.winner}</td>`,
+      cell(ecoLabel[r.buyT] || r.buyT || "—"),
+      cell(ecoLabel[r.buyCT] || r.buyCT || "—"),
+      cell(money(r.eqT)), cell(money(r.eqCT)),
+      cell(money(r.spendT)), cell(money(r.spendCT)),
+      cell(r.effT.toFixed(1), r.effT < avg * 0.7 ? "low" : ""),
+      cell(r.effCT.toFixed(1), r.effCT < avg * 0.7 ? "low" : ""),
+    ].join("");
+    tb.appendChild(tr);
+  });
+  const best = rows.reduce((a, b) => (b.effT + b.effCT > a.effT + a.effCT ? b : a), rows[0]);
+  $("ecoHint").textContent = `全场平均效率 ${avg.toFixed(1)} · 第 ${best.num} 回合最高`;
+  document.querySelectorAll("#ecoTable th").forEach((th) => {
+    th.classList.toggle("sorted", th.dataset.k === ecoSort.key);
+    th.classList.toggle("asc", th.dataset.k === ecoSort.key && ecoSort.asc);
+  });
+}
+
+document.querySelectorAll("#ecoTable th").forEach((th) => {
+  th.onclick = () => {
+    const k = th.dataset.k;
+    ecoSort = { key: k, asc: ecoSort.key === k ? !ecoSort.asc : typeof ecoRows()[0][k] === "number" };
+    renderEconomy();
+  };
+});
+
+/* ------------------------------------------------------------------ matrix */
+function matrixData() {
+  const t = state.players.filter((p) => p.side === "T");
+  const ct = state.players.filter((p) => p.side === "CT");
+  const cells = new Map();
+  const key = (a, b) => `${a}|${b}`;
+  (state.replay.kills || []).forEach((k) => {
+    if (!k.attackerSteamid || !k.victimSteamid) return;
+    const a = state.bySteam.get(k.attackerSteamid);
+    const v = state.bySteam.get(k.victimSteamid);
+    if (!a || !v || a.side === v.side) return;
+    const tP = a.side === "T" ? a : v;
+    const ctP = a.side === "T" ? v : a;
+    const kk = key(tP.steamid, ctP.steamid);
+    const cur = cells.get(kk) || { tWins: 0, ctWins: 0, list: [] };
+    if (a.side === "T") cur.tWins++; else cur.ctWins++;
+    cur.list.push(k);
+    cells.set(kk, cur);
+  });
+  return { t, ct, cells, key };
+}
+
+function renderMatrix() {
+  const { t, ct, cells, key } = matrixData();
+  const host = $("matrix");
+  host.innerHTML = "";
+  host.appendChild(Object.assign(document.createElement("div"), { className: "mh", textContent: "T \\ CT" }));
+  ct.forEach((p) => {
+    const d = document.createElement("div");
+    d.className = "mh ct";
+    d.textContent = p.name;
+    host.appendChild(d);
+  });
+  t.forEach((tp) => {
+    const h = document.createElement("div");
+    h.className = "mh t";
+    h.textContent = tp.name;
+    host.appendChild(h);
+    ct.forEach((cp) => {
+      const cell = cells.get(key(tp.steamid, cp.steamid));
+      const div = document.createElement("div");
+      if (!cell) {
+        div.className = "cell none";
+        div.textContent = "—";
+      } else {
+        const total = cell.tWins + cell.ctWins;
+        const rate = total ? cell.tWins / total : 0;
+        div.className = "cell";
+        const hue = 210 - 210 * rate; // blue -> red
+        div.style.background = `hsl(${hue} 70% ${Math.min(62, 34 + Math.abs(rate - 0.5) * 40)}%)`;
+        div.textContent = `${Math.round(rate * 100)}%`;
+        div.onclick = () => showCell(tp, cp, cell);
+      }
+      host.appendChild(div);
+    });
+  });
+}
+
+function showCell(tp, cp, cell) {
+  const box = $("matrixDetail");
+  const total = cell.tWins + cell.ctWins;
+  const rate = total ? cell.tWins / total : 0;
+  const items = cell.list.slice(-8).reverse().map((k) => {
+    const who = k.attackerSide === "T" ? `${k.attacker} → ${k.victim}` : `${k.attacker} → ${k.victim}`;
+    return `<li>R${k.round} ${k.sec.toFixed(0)}s ${who} <span class="muted">(${k.weapon || "?"}${k.headshot ? " · HS" : ""})</span></li>`;
+  }).join("");
+  box.innerHTML = `<h4>${tp.name} vs ${cp.name}</h4>
+    <p>${tp.name} 赢下对枪 <b>${cell.tWins}</b> / ${total}（${Math.round(rate * 100)}%）</p>
+    <ul>${items}</ul>`;
+}
+
+/* ------------------------------------------------------------------ radar chart */
+const RADAR_AXES = [
+  ["KPR", "kpr", 1.2], ["ADR", "adr", 110], ["KAST", "kast", 100],
+  ["首杀率", "opening", 30], ["爆头率", "hs", 70], ["存活率", "survival", 60],
+];
+
+function normalizedRadar(p) {
+  const vals = state.players.map((x) => x.metrics || {});
+  return RADAR_AXES.map(([, key, max]) => {
+    const all = vals.map((v) => v[key] ?? 0);
+    const lo = Math.min(...all), hi = Math.max(...all);
+    const v = (p.metrics || {})[key] ?? 0;
+    const norm = hi - lo < 1e-6 ? 0.5 : (v - lo) / (hi - lo);
+    return { key, value: v, norm: Math.max(0.06, norm), max };
+  });
+}
+
+function drawRadarPoly(ctx, cx, cy, r, data, color, dashed) {
+  ctx.beginPath();
+  data.forEach((d, i) => {
+    const ang = -Math.PI / 2 + (i * Math.PI * 2) / data.length;
+    const rr = r * d.norm;
+    const x = cx + Math.cos(ang) * rr, y = cy + Math.sin(ang) * rr;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.closePath();
+  ctx.fillStyle = color.replace(")", ", 0.18)").replace("rgb", "rgba");
+  if (color.startsWith("#")) {
+    ctx.fillStyle = `${color}2e`;
+    ctx.strokeStyle = color;
+  }
+  ctx.setLineDash(dashed ? [6, 5] : []);
+  ctx.lineWidth = 2;
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function renderRadar() {
+  const a = state.bySteam.get($("radarA")?.value || state.radarA);
+  const b = state.bySteam.get($("radarB")?.value || state.radarB);
+  drawRadarChart(a, b);
+}
+
+function drawRadarChart(a, b) {
+  const cv = $("radarCanvas");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#080d13";
+  ctx.fillRect(0, 0, W, H);
+  const cx = W / 2, cy = H / 2 + 6, r = Math.min(W, H) * 0.33;
+  const n = RADAR_AXES.length;
+
+  for (let ring = 1; ring <= 4; ring++) {
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
+      const rr = (r * ring) / 4;
+      const x = cx + Math.cos(ang) * rr, y = cy + Math.sin(ang) * rr;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = ring === 4 ? "#2a3a4d" : "#18242f";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  ctx.font = "600 12px Segoe UI";
+  ctx.textAlign = "center";
+  RADAR_AXES.forEach(([label], i) => {
+    const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
+    ctx.strokeStyle = "#1b2634";
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r); ctx.stroke();
+    const lx = cx + Math.cos(ang) * (r + 22), ly = cy + Math.sin(ang) * (r + 22);
+    ctx.fillStyle = "#8b9ab0";
+    ctx.fillText(label, lx, ly + 4);
+  });
+
+  if (a) drawRadarPoly(ctx, cx, cy, r, normalizedRadar(a), "#37e5a4", false);
+  if (b) drawRadarPoly(ctx, cx, cy, r, normalizedRadar(b), "#4ea1ff", true);
+
+  // legend
+  ctx.textAlign = "left";
+  ctx.font = "600 12px Segoe UI";
+  [[a, "#37e5a4", "solid"], [b, "#4ea1ff", "dashed"]].forEach(([p, color, style], i) => {
+    if (!p) return;
+    const y = 22 + i * 18;
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.setLineDash(style === "dashed" ? [6, 5] : []);
+    ctx.beginPath(); ctx.moveTo(16, y); ctx.lineTo(44, y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#c9d4e4";
+    ctx.fillText(`${p.name} · ADR ${p.adr} · KAST ${p.kast}%`, 52, y + 4);
+  });
+}
+
+$("radarA").onchange = () => { state.radarA = $("radarA").value; drawRadarChart(state.bySteam.get(state.radarA), state.bySteam.get(state.radarB)); };
+$("radarB").onchange = () => { state.radarB = $("radarB").value; drawRadarChart(state.bySteam.get(state.radarA), state.bySteam.get(state.radarB)); };
+$("radarExport").onclick = () => {
+  const a = state.bySteam.get($("radarA").value), b = state.bySteam.get($("radarB").value);
+  const cv = document.createElement("canvas");
+  cv.width = 900; cv.height = 760;
+  const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#080d13"; ctx.fillRect(0, 0, cv.width, cv.height);
+  // re-draw at higher resolution by scaling the visible chart
+  const src = $("radarCanvas");
+  ctx.drawImage(src, 0, 0, src.width, src.height, 40, 50, 820, 620);
+  ctx.fillStyle = "#e7edf6"; ctx.font = "700 22px Segoe UI";
+  ctx.fillText(`CS2 选手雷达 · ${state.replay.map}`, 40, 34);
+  ctx.font = "500 14px Segoe UI"; ctx.fillStyle = "#8b9ab0";
+  ctx.fillText(`${a?.name || "-"} vs ${b?.name || "-"} · 六维按本场 10 人归一`, 40, 730);
+  const link = document.createElement("a");
+  link.download = `cs2-radar-${state.replay.map}-${a?.name || "a"}-vs-${b?.name || "b"}.png`;
+  link.href = cv.toDataURL("image/png");
+  link.click();
+  toast("雷达图已导出 PNG");
+};
+
+/* ------------------------------------------------------------------ path playback */
+function initPath() {
+  const sel = $("pathRound");
+  sel.innerHTML = "";
+  (state.replay.rounds || []).forEach((r) => {
+    const o = document.createElement("option");
+    o.value = r.num;
+    o.textContent = `第 ${r.num} 回合 · ${r.winner} 胜`;
+    sel.appendChild(o);
+  });
+  sel.value = String(state.pathRound);
+  sel.onchange = () => {
+    state.pathRound = +sel.value;
+    state.currentRound = state.pathRound;
+    state.pathT = 0;
+    loadRoundDetail(state.pathRound);
+  };
+  $("pathPlay").onclick = () => {
+    state.pathPlaying = !state.pathPlaying;
+    $("pathPlay").textContent = state.pathPlaying ? "暂停" : "播放";
+    if (state.pathPlaying) {
+      if (state.pathT >= (state.pathDetail?.duration || 0)) state.pathT = 0;
+      requestAnimationFrame(pathLoop);
+    }
+  };
+  $("pathSpeed").onchange = () => { state.pathSpeed = +$("pathSpeed").value; };
+  const scrub = $("pathScrub");
+  if (scrub) {
+    scrub.oninput = () => {
+      state.pathPlaying = false;
+      $("pathPlay").textContent = "播放";
+      state.pathT = Math.max(0, Math.min(+scrub.value, state.pathDetail?.duration || +scrub.value));
+      drawPath();
+      scheduleLive();
+    };
+    scrub.onpointerdown = () => { scrub.dataset.dragging = "1"; };
+    scrub.onpointerup = () => { delete scrub.dataset.dragging; };
+  }
+  loadRoundDetail(state.pathRound);
+}
+
+async function loadRoundDetail(n, { resetTime = true } = {}) {
+  try {
+    const changingRound = !state.pathDetail || state.pathDetail.round !== n;
+    state.pathDetail = await api(`/api/replay/${state.boot.runId}/round/${n}`);
+    if (resetTime && changingRound) state.pathT = 0;
+    state.pathRound = n;
+    state.currentRound = n;
+    renderGrenades();
+    drawPath();
+    renderLive();
+    $("pathHint").textContent = `第 ${n} 回合 · ${state.pathDetail.frames.length} 帧 · ${state.pathDetail.kills.length} 次击杀`;
+  } catch (e) {
+    toast(`回合数据加载失败：${e.message}`);
+  }
+}
+
+function renderGrenades() {
+  const host = $("grenadeList");
+  host.innerHTML = "";
+  const gs = (state.pathDetail?.grenades || []).slice().sort((a, b) => a.sec - b.sec);
+  if (!gs.length) { host.innerHTML = '<span class="muted">本回合没有解析到道具落点</span>'; return; }
+  gs.forEach((g) => {
+    const chip = document.createElement("span");
+    chip.className = `chip ${g.type}`;
+    chip.textContent = `${g.sec.toFixed(0)}s ${g.thrower || "?"} · ${{ smoke: "烟", fire: "火", flash: "闪", he: "雷" }[g.type] || g.type}`;
+    chip.onclick = () => { state.pathT = Math.max(0, g.sec - 1.5); state.pathPlaying = false; $("pathPlay").textContent = "播放"; drawPath(); };
+    host.appendChild(chip);
+  });
+}
+
+function pathLoop(ts) {
+  if (!state.pathPlaying) return;
+  state.pathRaf = requestAnimationFrame(pathLoop);
+  const dt = state.pathLast ? (ts - state.pathLast) / 1000 : 0;
+  state.pathLast = ts;
+  state.pathT += dt * state.pathSpeed;
+  if (state.pathT >= (state.pathDetail?.duration || 0)) {
+    state.pathT = 0;
+  }
+  drawPath();
+}
+
+function frameAt(frames, t) {
+  let lo = 0, hi = frames.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (frames[mid].sec <= t) lo = mid; else hi = mid - 1;
+  }
+  return frames[lo];
+}
+
+function drawPath() {
+  const cv = $("pathCanvas");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (radarReady) ctx.drawImage(radarImg, 0, 0, RADAR, RADAR);
+  else { ctx.fillStyle = "#06090e"; ctx.fillRect(0, 0, RADAR, RADAR); }
+  drawLandmarks(ctx);
+  const d = state.pathDetail;
+  if (!d || !d.frames?.length) return;
+  const frames = d.frames;
+  const cur = frameAt(frames, state.pathT);
+  state.currentFrameIndex = frames.indexOf(cur);
+
+  // trails up to now
+  const trailLen = 12;
+  const idx = frames.indexOf(cur);
+  const window = frames.slice(Math.max(0, idx - trailLen), idx + 1);
+  state.players.forEach((p, pi) => {
+    ctx.strokeStyle = `${SIDE_COLOR[p.side]}66`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    window.forEach((f) => {
+      const row = f.rows.find((r) => r[0] === pi);
+      if (!row || !row[4]) { started = false; return; }
+      if (!started) { ctx.moveTo(row[1], row[2]); started = true; }
+      else ctx.lineTo(row[1], row[2]);
+    });
+    ctx.stroke();
+  });
+
+  // players now
+  cur.rows.forEach((row) => {
+    const p = state.players[row[0]];
+    if (!p) return;
+    const x = row[1], y = row[2];
+    if (row[4]) {
+      ctx.fillStyle = SIDE_COLOR[p.side] || "#999";
+      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(0,0,0,.6)";
+      ctx.font = "700 10px Segoe UI"; ctx.textAlign = "center";
+      ctx.fillText(p.name.slice(0, 3), x, y + 3);
+      if (row[3] < 100) {
+        ctx.strokeStyle = row[3] > 50 ? "#67e8a3" : row[3] > 25 ? "#f5c542" : "#e2564d";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 10, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * row[3]) / 100); ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = "#e2564d"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5);
+      ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.stroke();
+    }
+  });
+
+  // grenades: markers when near current time
+  (d.grenades || []).forEach((g) => {
+    const near = Math.abs(g.sec - state.pathT) < 2.5;
+    const colors = { smoke: "#8fa3b8", fire: "#e07b39", flash: "#e8e2b0", he: "#c0504a" };
+    ctx.fillStyle = colors[g.type] || "#999";
+    ctx.globalAlpha = near ? 0.95 : 0.4;
+    ctx.beginPath(); ctx.arc(g.px[0], g.px[1], near ? 8 : 5, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+  (d.plants || []).forEach((pl) => {
+    if (!pl.px) return;
+    ctx.fillStyle = "#ffb020";
+    ctx.fillRect(pl.px[0] - 9, pl.px[1] - 9, 18, 18);
+  });
+
+  // recent kill lines
+  (d.kills || []).forEach((k) => {
+    const age = state.pathT - k.sec;
+    if (age < 0 || age > 1.2 || !k.apx || !k.vpx) return;
+    ctx.strokeStyle = `rgba(226,86,77,${1 - age / 1.2})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(k.apx[0], k.apx[1]); ctx.lineTo(k.vpx[0], k.vpx[1]); ctx.stroke();
+  });
+
+  $("pathHint").textContent = `第 ${d.round} 回合 · ${state.pathT.toFixed(1)}s / ${d.duration}s · ${d.kills.length} 次击杀`;
+  const pin = $("coachPinned");
+  if (pin) pin.textContent = `R${d.round} · ${state.pathT.toFixed(1)}s · 帧 ${state.currentFrameIndex}`;
+  const scrub = $("pathScrub"), clockEl = $("pathClock");
+  if (scrub) {
+    scrub.max = String(d.duration || 0);
+    if (!scrub.dataset.dragging) scrub.value = String(state.pathT);
+  }
+  if (clockEl) clockEl.textContent = `${state.pathT.toFixed(1)}s`;
+  scheduleLive();
+}
+
+/* ------------------------------------------------------------------ live coach */
+function liveSnapshot() {
+  const round = state.currentRound || state.pathRound || 1;
+  const d = state.pathDetail && state.pathDetail.round === round ? state.pathDetail : null;
+  const rd = (state.replay.rounds || []).find((r) => r.num === round) || {};
+  const t = state.pathT || 0;
+  let frames = d?.frames;
+  if (!frames) {
+    const pos = (state.replay.positions || []).find((p) => p.round === round);
+    frames = pos?.frames || [];
+  }
+  const cur = frames.length ? frameAt(frames, t) : null;
+  const alive = { T: 0, CT: 0 };
+  if (cur) {
+    cur.rows.forEach((row) => {
+      const p = state.players[row[0]];
+      if (p && row[4]) alive[p.side] = (alive[p.side] || 0) + 1;
+    });
+  }
+  const allKills = d?.kills || (state.replay.kills || []).filter((k) => k.round === round);
+  const kills = allKills.filter((k) => k.sec <= t + 0.01);
+  const plant = ((d?.plants) || (state.replay.plants || []))
+    .filter((p) => p.round === round && (p.sec ?? 0) <= t)[0] || null;
+  const utils = (d?.grenades || []).filter((g) => g.sec <= t);
+  return {
+    round, t, alive, kills, allKills,
+    first: allKills[0] || null,
+    recent: kills.length ? kills[kills.length - 1] : null,
+    plant, utils,
+    econ: { T: rd.T || {}, CT: rd.CT || {} },
+    duration: d?.duration || rd.duration || 0,
+  };
+}
+
+function _buyLabel(b) {
+  return { pistol: "手枪局", eco: "经济局", force: "强起", full: "满编" }[b] || "未知局势";
+}
+
+function buildLive(s, tone) {
+  const roast = tone === "roast";
+  const T = s.alive.T, CT = s.alive.CT;
+  const eqT = s.econ.T?.equipment ?? 0, eqCT = s.econ.CT?.equipment ?? 0;
+  const sec = Math.round(s.t);
+  const name = (sid) => state.bySteam.get(sid)?.name || "某人";
+  const siteText = s.first?.site ? `${s.first.site} 点` : "包点";
+
+  // 1) recent first blood (only once it has actually happened)
+  if (s.first && s.first.sec <= s.t && s.t - s.first.sec <= 8) {
+    const killer = name(s.first.attackerSteamid), victim = name(s.first.victimSteamid);
+    const adv = s.first.attackerSide === "T" ? "T" : "CT";
+    return roast
+      ? `${victim} 在 ${siteText} 白给，${sec}s 就送首杀，建议买张站票回家。`
+      : `首杀 ${Math.round(s.first.sec)}s：${killer} 拿下 ${siteText}，${adv} 方立刻提速。`;
+  }
+  // 2) post plant
+  if (s.plant) {
+    const left = Math.max(0, Math.round(s.duration - s.t));
+    return roast
+      ? `包都下了还剩 ${left}s，CT 是打算包邮回防吗？`
+      : `${s.plant.site || ""} 点已下包，剩 ${left}s；CT 需两人同时进点。`;
+  }
+  // 3) number advantage
+  const diff = Math.abs(T - CT);
+  if (diff >= 2) {
+    const lead = T > CT ? "T" : "CT", trail = T > CT ? "CT" : "T";
+    return roast
+      ? `${trail} 方 ${T}:${CT} 还分散站位，是准备逐个送吗？`
+      : `${lead} 方人数领先 ${diff}（${T}:${CT}），别给对手单挑机会。`;
+  }
+  // 4) clutch
+  if (Math.min(T, CT) === 1 && s.t > 50) {
+    const x = Math.max(T, CT) - 1;
+    return roast
+      ? `1v${x + 1} 还在原地站着，跑起来才有一点点机会。`
+      : `1v${x} 残局，先拿信息再动手，别在开阔处对枪。`;
+  }
+  // 5) economy read before contact
+  if (!s.kills.length) {
+    const ecoSide = eqT < eqCT * 0.7 ? "T" : eqCT < eqT * 0.7 ? "CT" : null;
+    if (ecoSide) {
+      const buy = _buyLabel(s.econ[ecoSide]?.buy);
+      const cheap = money(ecoSide === "T" ? eqT : eqCT);
+      return roast
+        ? `${ecoSide} 方 ${cheap} 的${buy}也敢冲？先把枪口对准人再说。`
+        : `${ecoSide} 方${buy}（${cheap}），建议先拿信息、别硬冲。`;
+    }
+    return roast
+      ? `${sec}s 了还没打起来，你们是来${state.replay.map}旅游的吗？`
+      : `满编对峙，${sec}s 无接触，先抢中路控制。`;
+  }
+  // 6) fallback
+  const last = s.recent ? `上一杀 ${Math.round(s.recent.sec)}s` : "还没开张";
+  return roast
+    ? `第 ${s.round} 回合 ${sec}s，${T}:${CT} 僵着，${last}，谁先手滑谁负责。`
+    : `第 ${s.round} 回合 ${sec}s，人数 ${T}:${CT}，${last}，先控图再打。`;
+}
+
+let liveTimer = 0, livePolishTimer = 0;
+function scheduleLive() {
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(renderLive, 90);
+}
+
+function renderLive({ fromLLM = false } = {}) {
+  const el = $("liveText");
+  if (!el || !state.replay) return;
+  const s = liveSnapshot();
+  const text = buildLive(s, state.tone);
+  if (!fromLLM) el.textContent = text;
+  $("coachLive")?.classList.toggle("roast", state.tone === "roast");
+  const meta = $("liveMeta");
+  if (meta) meta.textContent = `R${s.round} · ${s.t.toFixed(1)}s · ${s.alive.T}:${s.alive.CT}`;
+  state.live = { round: s.round, at: +s.t.toFixed(2), text };
+  const cfg = llmConfig();
+  if (cfg.key && cfg.baseUrl && cfg.model) {
+    clearTimeout(livePolishTimer);
+    livePolishTimer = setTimeout(() => polishLive(s, text), 700);
+  }
+}
+
+async function polishLive(s, text) {
+  const cfg = llmConfig();
+  try {
+    const res = await api("/api/polish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tone: state.tone,
+        items: [{ title: "live", body: text }],
+        context: { round: s.round, sec: Math.round(s.t), alive: s.alive },
+        key: cfg.key, baseUrl: cfg.baseUrl, model: cfg.model,
+      }),
+    });
+    const out = res.texts?.[0];
+    if (res.ok && out && state.live.at === +s.t.toFixed(2)) {
+      $("liveText").textContent = out.slice(0, 70);
+      state.live.text = out;
+      state.live.llm = true;
+      $("aiSource").textContent = state.tone === "roast" ? "毒舌解说 · LLM" : "顶级教练 · LLM";
+    }
+  } catch (e) {
+    state.live.llm = false;
+  }
+}
+
+function setTone(tone) {
+  state.tone = tone === "roast" ? "roast" : "coach";
+  localStorage.setItem("cs2tone", state.tone);
+  document.querySelectorAll("#toneSeg button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tone === state.tone);
+  });
+  renderLive();
+  if (state.findings.length) runAI();
+}
+
+document.querySelectorAll("#toneSeg button").forEach((b) => {
+  b.onclick = () => setTone(b.dataset.tone);
+});
+
+/* ------------------------------------------------------------------ AI coach */
+function roundEconomy(r, side) { return r?.[side] || {}; }
+
+function buildFindings() {
+  const rep = state.replay;
+  const out = [];
+  const rounds = rep.rounds || [];
+
+  // 1) turning point: comeback win from a cheaper buy / highest efficiency
+  let comeback = null;
+  rounds.forEach((r) => {
+    const w = r.winner, l = w === "T" ? "CT" : "T";
+    const we = r?.[w]?.equipment ?? 0, le = r?.[l]?.equipment ?? 0;
+    if (le > 0 && we < le * 0.8 && (r?.[w]?.buy === "eco" || r?.[w]?.buy === "force")) {
+      if (!comeback || (r?.[w]?.efficiency ?? 0) > (comeback?.[comeback.winner]?.efficiency ?? 0)) comeback = r;
+    }
+  });
+  if (!comeback) {
+    comeback = rounds.slice().sort((a, b) => (b?.[b.winner]?.efficiency ?? 0) - (a?.[a.winner]?.efficiency ?? 0))[0];
+  }
+  if (comeback) {
+    const w = comeback.winner, l = w === "T" ? "CT" : "T";
+    const e = comeback?.[w] ?? {};
+    out.push({
+      id: "turning",
+      title: `比赛转折点：第 ${comeback.num} 回合 ${w} 方翻盘`,
+      body: `${w} 方以 ${money(e.equipment)} 的投入（对手 ${money(comeback?.[l]?.equipment)}）赢下回合，`
+        + `每 1000 美元换到 ${e.efficiency ?? 0} 点伤害，是全场最划算的一回合。`
+        + `经济不利时不要放弃回合，靠交叉火力和道具就能把这一分咬下来。`,
+      ref: `R${comeback.num} · ${e.buy || "?"} · ${e.damage ?? 0} dmg`,
+    });
+  }
+
+  // 2) economy efficiency: best and worst
+  const flats = [];
+  rounds.forEach((r) => ["T", "CT"].forEach((s) => {
+    const e = r?.[s];
+    if (e && e.efficiency > 0) flats.push({ num: r.num, side: s, ...e });
+  }));
+  flats.sort((a, b) => b.efficiency - a.efficiency);
+  if (flats.length) {
+    const best = flats[0];
+    const worst = flats[flats.length - 1];
+    out.push({
+      id: "economy",
+      title: "经济效率：钱花在哪最值",
+      body: `最高效：第 ${best.num} 回合 ${best.side} 方，${money(best.equipment)} 装备打出 ${best.damage} 伤害`
+        + `（每 $1000 换 ${best.efficiency} 点）。最低效：第 ${worst.num} 回合 ${worst.side} 方，`
+        + `${money(worst.equipment)} 只换到 ${worst.efficiency} 点，属于白买的一轮——下一局该先补枪再补甲。`,
+      ref: `R${best.num} vs R${worst.num}`,
+    });
+  }
+
+  // 3) personal advice (self mode) / matchup advice (pro mode)
+  const myId = (state.boot.myId || "").trim();
+  const my = state.players.find((p) => p.name === myId || String(p.steamid) === myId)
+    || state.players.slice().sort((a, b) => (a.adr ?? 0) - (b.adr ?? 0))[0];
+  if (my) {
+    const deaths = (rep.kills || []).filter((k) => k.victimSteamid === my.steamid);
+    const bySite = {};
+    deaths.forEach((k) => { if (k.site) bySite[k.site] = (bySite[k.site] || 0) + 1; });
+    const siteList = Object.entries(bySite).sort((a, b) => b[1] - a[1]);
+    const worstSite = siteList[0];
+    const teamAvg = (key) => {
+      const mates = state.players.filter((p) => p.side === my.side);
+      return mates.reduce((s, p) => s + (p.metrics?.[key] ?? 0), 0) / Math.max(1, mates.length);
+    };
+    const gaps = [
+      ["ADR", (my.metrics?.adr ?? 0) - teamAvg("adr")],
+      ["KAST", (my.metrics?.kast ?? 0) - teamAvg("kast")],
+      ["首杀率", (my.metrics?.opening ?? 0) - teamAvg("opening")],
+      ["存活率", (my.metrics?.survival ?? 0) - teamAvg("survival")],
+    ].sort((a, b) => a[1] - b[1]);
+    const weakest = gaps[0];
+    const siteText = worstSite
+      ? `你在 ${worstSite[0]} 点死了 ${worstSite[1]} 次（占阵亡 ${Math.round((worstSite[1] / Math.max(1, deaths.length)) * 100)}%）`
+      : `你一共阵亡 ${deaths.length} 次，点位信息不足`;
+    out.push({
+      id: "personal",
+      title: `个人提升：${my.name}（${my.side}）`,
+      body: `${siteText}；相对队内最弱的一项是 ${weakest[0]}（${weakest[1] >= 0 ? "领先" : "落后"}队内均值 ${Math.abs(weakest[1]).toFixed(1)}）。`
+        + (worstSite && worstSite[0] === "B"
+          ? "建议换防守站位：把 B 点的站位后撤半步，等队友回防再对枪。"
+          : "建议减少首个接触，让队友先吃第一枪再补。"),
+      ref: `${my.kills}K/${my.deaths}D · ADR ${my.adr}`,
+    });
+  }
+
+  // 4) matchup weak cell (pro mode) - reuse matrix
+  const { t, ct, cells, key } = matrixData();
+  let worstCell = null;
+  t.forEach((tp) => ct.forEach((cp) => {
+    const c = cells.get(key(tp.steamid, cp.steamid));
+    if (!c) return;
+    const total = c.tWins + c.ctWins;
+    if (total < 3) return;
+    const rate = c.tWins / total;
+    if (!worstCell || rate < worstCell.rate) worstCell = { tp, cp, rate, total };
+  }));
+  if (worstCell) {
+    out.push({
+      id: "matchup",
+      title: `对位短板：${worstCell.tp.name} vs ${worstCell.cp.name}`,
+      body: `${worstCell.tp.name} 在这个对位上只赢 ${Math.round(worstCell.rate * 100)}%（${worstCell.total} 次交火）。`
+        + `建议 T 方不要让他单独去 ${worstCell.cp.name} 的防区，改成两人同步推进；CT 方则可以让 ${worstCell.cp.name} 主动找他换血。`,
+      ref: `${worstCell.total} 次对枪`,
+    });
+  }
+
+  if (!out.length) {
+    out.push({ id: "empty", title: "数据不足", body: "这场 demo 的回合/击杀数据太少，暂时生成不了有效建议。", ref: "" });
+  }
+  return out.slice(0, 4);
+}
+
+function renderFindings() {
+  const host = $("aiFindings");
+  host.innerHTML = "";
+  state.findings.forEach((f) => {
+    const el = document.createElement("article");
+    el.className = "finding";
+    el.innerHTML = `<h4><span>${f.title}</span><span class="src ${f.source === "llm" ? "llm" : ""}">${f.source === "llm" ? "LLM 润色" : "规则"}</span></h4>
+      <p>${f.body}</p>${f.ref ? `<div class="ref">${f.ref}</div>` : ""}`;
+    host.appendChild(el);
+  });
+  $("aiSource").textContent = state.findings.some((f) => f.source === "llm")
+    ? "规则 + LLM 润色" : "规则引擎（未配置 LLM）";
+}
+
+async function runAI() {
+  state.findings = buildFindings().map((f) => ({ ...f, source: "rules" }));
+  renderFindings();
+  const cfg = llmConfig();
+  if (!cfg.key || !cfg.baseUrl || !cfg.model) return;
+  try {
+    const res = await api("/api/polish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key: cfg.key, baseUrl: cfg.baseUrl, model: cfg.model, tone: state.tone,
+        items: state.findings.map((f) => ({ title: f.title, body: f.body })),
+      }),
+    });
+    if (res.ok && Array.isArray(res.texts)) {
+      res.texts.forEach((t, i) => {
+        if (state.findings[i] && t) { state.findings[i].body = t; state.findings[i].source = "llm"; }
+      });
+      renderFindings();
+      toast("已用 LLM 润色建议");
+    } else {
+      toast(`润色失败，已回退模板：${res.error || "未知原因"}`);
+    }
+  } catch (e) {
+    toast(`润色失败，已回退模板：${e.message}`);
+  }
+}
+
+/* ------------------------------------------------------------------ LLM settings */
+function llmConfig() {
+  try {
+    return JSON.parse(localStorage.getItem("cs2llm") || "{}");
+  } catch (e) { return {}; }
+}
+function saveLlmConfig(cfg) {
+  localStorage.setItem("cs2llm", JSON.stringify(cfg));
+  updateLlmState();
+}
+function updateLlmState() {
+  const cfg = llmConfig();
+  const ready = !!(cfg.key && cfg.baseUrl && cfg.model);
+  $("llmState").textContent = ready ? `已配置：${cfg.model}` : "未配置（用规则模板）";
+  $("llmBase").value = cfg.baseUrl || "";
+  $("llmModel").value = cfg.model || "";
+  $("llmKey").value = cfg.key || "";
+}
+$("aiSettingsBtn").onclick = () => {
+  const box = $("aiSettings");
+  box.hidden = !box.hidden;
+  updateLlmState();
+};
+$("llmSave").onclick = () => {
+  const cfg = { baseUrl: $("llmBase").value.trim(), model: $("llmModel").value.trim(), key: $("llmKey").value.trim() };
+  saveLlmConfig(cfg);
+  toast("已保存到本机浏览器");
+  runAI();
+};
+$("llmClear").onclick = () => {
+  localStorage.removeItem("cs2llm");
+  $("llmBase").value = ""; $("llmModel").value = ""; $("llmKey").value = "";
+  updateLlmState();
+  toast("已清除 LLM 配置");
+};
+$("aiRun").onclick = () => runAI();
+
+/* ------------------------------------------------------------------ rivalry / title / poster */
+const TITLES = [
+  {
+    id: "tracer", name: "人体描边大师",
+    test: (s) => s.kpr < 0.5 && s.deaths >= s.rounds * 0.8 && s.utilityPerRound < 0.4,
+    why: (s) => `KPR ${s.kpr} · 阵亡 ${s.deaths}/${s.rounds} · 道具 ${s.utilityPerRound.toFixed(2)}/回合`,
+    quip: "子弹全在描边，伤害全靠队友",
+  },
+  {
+    id: "flash", name: "闪光弹慈善家",
+    test: (s) => s.flashPerRound >= 1.2 && s.kpr < 0.7,
+    why: (s) => `闪光 ${s.flashPerRound.toFixed(2)}/回合 · KPR ${s.kpr}（近似判定）`,
+    quip: "闪得最多，收益最少",
+  },
+  {
+    id: "walker", name: "A 大散步王",
+    test: (s) => s.survival >= 55 && s.kpr < 0.6,
+    why: (s) => `存活 ${s.survival}% · KPR ${s.kpr}`,
+    quip: "活得久，开火少，主打陪跑",
+  },
+  {
+    id: "cannon", name: "人形自走炮",
+    test: (s) => s.adr >= 90 && s.kpr >= 0.9,
+    why: (s) => `ADR ${s.adr} · KPR ${s.kpr}`,
+    quip: "伤害比话还多",
+  },
+  {
+    id: "glue", name: "团队粘合剂",
+    test: (s) => s.kast >= 75,
+    why: (s) => `KAST ${s.kast}%`,
+    quip: "每回合都在做事",
+  },
+];
+
+function playerStats(p) {
+  const rounds = state.replay.meta?.roundCount || state.replay.rounds?.length || 1;
+  const gren = (state.replay.grenades || []).filter((g) => g.thrower === p.name);
+  const utility = gren.length;
+  const flash = gren.filter((g) => g.type === "flash").length;
+  return {
+    rounds,
+    kpr: p.kpr ?? p.metrics?.kpr ?? 0,
+    adr: p.adr ?? 0,
+    kast: p.kast ?? 0,
+    survival: p.survivalPct ?? 0,
+    deaths: p.deaths ?? 0,
+    kills: p.kills ?? 0,
+    utilityPerRound: +(utility / rounds).toFixed(2),
+    flashPerRound: +(flash / rounds).toFixed(2),
+    flash, utility,
+  };
+}
+
+function computeStory(pid) {
+  const me = state.bySteam.get(pid);
+  if (!me) return null;
+  const kills = state.replay.kills || [];
+  const nem = {}, atm = {};
+  kills.forEach((k) => {
+    if (k.victimSteamid === pid && k.attackerSteamid) {
+      nem[k.attackerSteamid] = (nem[k.attackerSteamid] || 0) + 1;
+    }
+    if (k.attackerSteamid === pid && k.victimSteamid) {
+      atm[k.victimSteamid] = (atm[k.victimSteamid] || 0) + 1;
+    }
+  });
+  const top = (obj) => {
+    const e = Object.entries(obj).sort((a, b) => b[1] - a[1])[0];
+    if (!e) return null;
+    const p = state.bySteam.get(e[0]);
+    return { steamid: e[0], name: p?.name || "某人", count: e[1] };
+  };
+  const stats = playerStats(me);
+  let title = TITLES.find((t) => t.test(stats));
+  if (!title) {
+    title = stats.adr >= 75
+      ? { id: "steady", name: "稳健型选手", why: () => `ADR ${stats.adr} · KPR ${stats.kpr}`, quip: "数据均衡，没有明显短板" }
+      : { id: "rookie", name: "稳健型选手", why: () => `ADR ${stats.adr} · KAST ${stats.kast}%`, quip: "数据均衡，没有明显短板" };
+  }
+  return {
+    player: me, stats,
+    nemesis: top(nem), atm: top(atm),
+    title, titleWhy: title.why(stats), quip: title.quip || "",
+  };
+}
+
+function renderStory() {
+  const host = $("storyPlayer");
+  if (!host || !state.players.length) return;
+  const pid = state.storyPlayer || host.value;
+  const story = computeStory(pid);
+  if (!story) return;
+  state.story = story;
+  const rivals = $("storyRivals");
+  if (rivals) {
+    const lines = [];
+    if (story.nemesis) lines.push(`这局你被 <b>${story.nemesis.name}</b> 杀了 <b>${story.nemesis.count}</b> 次，他简直是你的梦魇。`);
+    if (story.atm) lines.push(`<b>${story.atm.name}</b> 被你杀了 <b>${story.atm.count}</b> 次，这局他是你的提款机。`);
+    if (!lines.length) lines.push("这局你还没和任何人结下梁子。");
+    rivals.innerHTML = `${lines.join("<br>")}<br><span class="muted">K ${story.stats.kills} · D ${story.stats.deaths} · 道具 ${story.stats.utility}</span>`;
+  }
+  const t = $("storyTitle"), why = $("storyTitleWhy");
+  if (t) t.textContent = story.title.name;
+  if (why) why.textContent = `${story.quip} · ${story.titleWhy}`;
+}
+
+function initStory() {
+  const sel = $("storyPlayer");
+  if (!sel || !state.players.length) return;
+  sel.innerHTML = "";
+  state.players.forEach((p) => {
+    const o = document.createElement("option");
+    o.value = p.steamid;
+    o.textContent = `${p.side} · ${p.name}`;
+    sel.appendChild(o);
+  });
+  const myId = (state.boot?.myId || "").trim();
+  const mine = state.players.find((p) => p.name === myId || String(p.steamid) === myId);
+  const saved = localStorage.getItem("cs2storyPlayer");
+  const pick = mine || state.players.find((p) => String(p.steamid) === saved)
+    || state.players.slice().sort((a, b) => (b.kpr ?? 0) - (a.kpr ?? 0))[0];
+  state.storyPlayer = pick.steamid;
+  sel.value = pick.steamid;
+  sel.onchange = () => {
+    state.storyPlayer = sel.value;
+    localStorage.setItem("cs2storyPlayer", sel.value);
+    renderStory();
+  };
+  renderStory();
+}
+
+/* ---------------------------------------------------------------- poster */
+function drawPoster(story) {
+  const W = 1080, H = 1920;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d");
+  const p = story.player;
+  const teamColor = state.replay.teams?.[p.side]?.color || (p.side === "T" ? "#f4c33c" : "#4ea1ff");
+
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, "#05080d");
+  bg.addColorStop(0.55, "#0a1219");
+  bg.addColorStop(1, "#0d1722");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  // grid
+  ctx.strokeStyle = "rgba(120,160,200,.06)"; ctx.lineWidth = 1;
+  for (let x = 0; x <= W; x += 54) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y <= H; y += 54) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  // glow
+  const glow = ctx.createRadialGradient(W * 0.5, 320, 40, W * 0.5, 320, 620);
+  glow.addColorStop(0, `${teamColor}33`); glow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, 900);
+
+  // header
+  ctx.fillStyle = "rgba(230,240,255,.55)"; ctx.font = "600 26px Segoe UI, Microsoft YaHei";
+  ctx.textAlign = "left";
+  ctx.fillText("CS2 战报", 64, 96);
+  ctx.textAlign = "right";
+  ctx.fillText((state.replay.map || "").replace(/^de_/, "").toUpperCase(), W - 64, 96);
+
+  // map + score
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#e9f1fb"; ctx.font = "800 76px Segoe UI";
+  ctx.fillText(`${state.replay.teams?.T?.score ?? 0} : ${state.replay.teams?.CT?.score ?? 0}`, W / 2, 210);
+  ctx.fillStyle = "rgba(200,215,235,.6)"; ctx.font = "600 24px Segoe UI, Microsoft YaHei";
+  ctx.fillText(`${state.replay.teams?.T?.name || "T"} vs ${state.replay.teams?.CT?.name || "CT"}`, W / 2, 252);
+
+  // avatar
+  const cx = W / 2, cy = 470, r = 132;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r + 10, 0, Math.PI * 2);
+  ctx.strokeStyle = teamColor; ctx.lineWidth = 6; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = "#101a24"; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  ctx.restore();
+
+  const finishAvatar = (img) => {
+    if (img) {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+      ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = teamColor; ctx.font = "800 96px Segoe UI";
+      ctx.textAlign = "center"; ctx.fillText(initials(p.name), cx, cy + 34);
+    }
+    drawRest();
+  };
+
+  const drawRest = () => {
+    // id + side
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f2f7fd"; ctx.font = "800 58px Segoe UI, Microsoft YaHei";
+    ctx.fillText(p.name || "?", W / 2, 690);
+    ctx.fillStyle = teamColor; ctx.font = "600 26px Segoe UI, Microsoft YaHei";
+    ctx.fillText(`${p.side === "T" ? "T 方 · 进攻" : "CT 方 · 防守"}${p.team ? " · " + p.team.toUpperCase() : ""}`, W / 2, 730);
+
+    // title
+    ctx.fillStyle = "rgba(160,180,205,.75)"; ctx.font = "600 24px Segoe UI, Microsoft YaHei";
+    ctx.fillText("抽 象 称 号", W / 2, 818);
+    ctx.save();
+    ctx.shadowColor = teamColor; ctx.shadowBlur = 42;
+    ctx.fillStyle = "#f4fff9"; ctx.font = "800 92px Segoe UI, Microsoft YaHei";
+    ctx.fillText(story.title.name, W / 2, 920);
+    ctx.restore();
+    ctx.fillStyle = "rgba(190,205,225,.7)"; ctx.font = "500 24px Segoe UI, Microsoft YaHei";
+    ctx.fillText(story.titleWhy.slice(0, 42), W / 2, 968);
+
+    // radar
+    drawPosterRadar(ctx, W / 2, 1215, 210, p, teamColor);
+
+    // stats grid
+    const stats = [
+      ["K / D / A", `${p.kills}/${p.deaths}/${p.assists}`],
+      ["ADR", `${p.adr}`], ["KAST", `${p.kast}%`], ["首杀", `${p.openingKills ?? 0}`],
+    ];
+    const gx = 120, gy = 1500, cw = (W - gx * 2) / 4;
+    stats.forEach(([k, v], i) => {
+      const x = gx + cw * i;
+      ctx.fillStyle = "rgba(170,190,215,.6)"; ctx.font = "600 20px Segoe UI, Microsoft YaHei";
+      ctx.textAlign = "center"; ctx.fillText(k, x + cw / 2, gy);
+      ctx.fillStyle = "#eaf2fc"; ctx.font = "800 40px Segoe UI";
+      ctx.fillText(v, x + cw / 2, gy + 48);
+    });
+
+    // rivalry
+    const y0 = 1620;
+    ctx.textAlign = "left"; ctx.font = "600 22px Segoe UI, Microsoft YaHei";
+    if (story.nemesis) {
+      ctx.fillStyle = "#ff9d92";
+      ctx.fillText(`苦主 ${story.nemesis.name} · 杀你 ${story.nemesis.count} 次`, 80, y0);
+    }
+    if (story.atm) {
+      ctx.fillStyle = "#9ee9c4";
+      ctx.fillText(`提款机 ${story.atm.name} · 被你杀 ${story.atm.count} 次`, 80, y0 + 40);
+    }
+
+    // footer
+    ctx.textAlign = "center"; ctx.fillStyle = "rgba(150,170,195,.5)";
+    ctx.font = "500 20px Segoe UI, Microsoft YaHei";
+    ctx.fillText("CS2 DEMO ANALYZER · 本地生成 · 无数据出网", W / 2, H - 46);
+  };
+
+  const src = p.photo || (p.steamid ? `/api/avatar/${p.steamid}` : null);
+  if (!src) { finishAvatar(null); return cv; }
+  const img = new Image();
+  let done = false;
+  img.onload = () => { if (done) return; done = true; finishAvatar(img.naturalWidth ? img : null); };
+  img.onerror = () => { if (!done) { done = true; finishAvatar(null); } };
+  img.src = src;
+  setTimeout(() => { if (!done) { done = true; finishAvatar(null); } }, 2500);
+  return cv;
+}
+
+function drawPosterRadar(ctx, cx, cy, r, p, color) {
+  const n = RADAR_AXES.length;
+  const data = normalizedRadar(p);
+  for (let ring = 1; ring <= 4; ring++) {
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
+      const rr = (r * ring) / 4;
+      const x = cx + Math.cos(ang) * rr, y = cy + Math.sin(ang) * rr;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = ring === 4 ? "rgba(140,170,205,.5)" : "rgba(120,150,185,.18)";
+    ctx.lineWidth = ring === 4 ? 2 : 1; ctx.stroke();
+  }
+  RADAR_AXES.forEach(([label], i) => {
+    const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
+    ctx.strokeStyle = "rgba(120,150,185,.22)"; ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(ang) * r, cy + Math.sin(ang) * r); ctx.stroke();
+    ctx.fillStyle = "rgba(180,198,220,.8)"; ctx.font = "500 18px Segoe UI, Microsoft YaHei";
+    ctx.textAlign = "center";
+    ctx.fillText(label, cx + Math.cos(ang) * (r + 26), cy + Math.sin(ang) * (r + 26) + 6);
+  });
+  ctx.beginPath();
+  data.forEach((d, i) => {
+    const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
+    const rr = r * d.norm;
+    const x = cx + Math.cos(ang) * rr, y = cy + Math.sin(ang) * rr;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.closePath();
+  ctx.fillStyle = `${color}44`; ctx.fill();
+  ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.stroke();
+}
+
+async function sharePoster() {
+  const story = state.story || computeStory(state.storyPlayer);
+  if (!story) { toast("还没有可分享的数据"); return; }
+  const btn = $("shareBtn");
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "生成中…";
+  try {
+    const cv = await new Promise((resolve) => {
+      const c = drawPoster(story);
+      // wait a tick so async avatar callbacks can land
+      setTimeout(() => resolve(c), 2600);
+    });
+    const url = cv.toDataURL("image/png");
+    state.poster = { dataURL: url, w: cv.width, h: cv.height };
+    const a = document.createElement("a");
+    a.download = `cs2-poster-${(story.player.name || "player").replace(/\W+/g, "_")}.png`;
+    a.href = url;
+    a.click();
+    toast("海报已生成，正在下载");
+  } catch (e) {
+    toast(`海报生成失败：${e.message}`);
+  } finally {
+    btn.disabled = false; btn.textContent = label;
+  }
+}
+
+/* ------------------------------------------------------------------ start */
+window.RL = {
+  state,
+  boot,
+  drawHeatmap,
+  drawRadarChart,
+  renderEconomy,
+  runAI,
+  loadRoundDetail,
+  setTone,
+  renderLive,
+  liveSnapshot,
+  liveText: () => $("liveText")?.textContent || "",
+  story: () => state.story,
+  renderStory,
+  sharePoster,
+  posterDataURL: () => state.poster?.dataURL || null,
+  posterSize: () => (state.poster ? [state.poster.w, state.poster.h] : null),
+  setStoryPlayer: (pid) => {
+    state.storyPlayer = pid;
+    const sel = $("storyPlayer");
+    if (sel) sel.value = pid;
+    renderStory();
+  },
+  seekPath(t) {
+    state.pathT = Math.max(0, Math.min(t, state.pathDetail?.duration || t));
+    state.pathPlaying = false;
+    const btn = $("pathPlay");
+    if (btn) btn.textContent = "播放";
+    drawPath();
+    scheduleLive();
+  },
+  gotoRound(n) {
+    state.pathRound = n;
+    state.currentRound = n;
+    state.pathT = 0;
+    return loadRoundDetail(n);
+  },
+  snapshot() {
+    return {
+      round: state.currentRound ?? state.pathRound,
+      detailRound: state.pathDetail?.round ?? null,
+      pathT: +state.pathT.toFixed(3),
+      frameIndex: state.currentFrameIndex ?? null,
+      tab: state.tab,
+      playing: state.pathPlaying,
+    };
+  },
+};
+boot().then(() => {
+  updateLlmState();
+  if (!state.boot.bootDone) {
+    sessionStorage.setItem("cs2run", JSON.stringify(state.boot));
+  }
+}).catch((e) => {
+  document.body.insertAdjacentHTML("beforeend",
+    `<div class="toast" style="display:block">加载失败：${e.message}，请回到上传页重试。</div>`);
+});

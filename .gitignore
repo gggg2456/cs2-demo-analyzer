@@ -1,0 +1,33 @@
+# ---- runtime / build ----
+.venv/
+__pycache__/
+*.py[cod]
+dist/
+*.egg-info/
+
+# ---- generated data (keep the two committed configs) ----
+data/runs/
+data/uploads/
+data/avatars/
+data/logos/
+data/shots/
+data/cache/
+data/settings.json
+data/avatar_cache.json
+data/*.log
+
+# ---- local scratch ----
+data/_*.py
+data/cdp.py
+data/linktest/
+data/fake_replays/
+*.dem
+*.zip
+!assets/**/*.zip
+
+# ---- editor / OS ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

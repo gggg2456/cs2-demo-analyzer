@@ -1,0 +1,95 @@
+{
+ "de_mirage": {
+  "pos_x": -3230.0,
+  "pos_y": 1713.0,
+  "scale": 5.0,
+  "image": "/assets/maps/de_mirage_radar.png",
+  "size": 1024,
+  "landmarks": {
+   "bombA": [
+    553.0,
+    778.2
+   ],
+   "bombB": [
+    235.5,
+    286.7
+   ]
+  }
+ },
+ "de_anubis": {
+  "pos_x": -2796.0,
+  "pos_y": 3328.0,
+  "scale": 5.22,
+  "image": "/assets/maps/de_anubis_radar.png",
+  "size": 1024,
+  "landmarks": {}
+ },
+ "de_inferno": {
+  "pos_x": -2087.0,
+  "pos_y": 3870.0,
+  "scale": 4.9,
+  "image": "/assets/maps/de_inferno_radar.png",
+  "size": 1024,
+  "landmarks": {
+   "bombA": [
+    829.4,
+    706.6
+   ],
+   "bombB": [
+    501.8,
+    225.3
+   ]
+  }
+ },
+ "de_dust2": {
+  "pos_x": -2476.0,
+  "pos_y": 3239.0,
+  "scale": 4.4,
+  "image": "/assets/maps/de_dust2_radar.png",
+  "size": 1024,
+  "landmarks": {
+   "bombA": [
+    819.2,
+    163.8
+   ],
+   "bombB": [
+    215.0,
+    122.9
+   ]
+  }
+ },
+ "de_ancient": {
+  "pos_x": -2953.0,
+  "pos_y": 2164.0,
+  "scale": 5.0,
+  "image": "/assets/maps/de_ancient_radar.png",
+  "size": 1024,
+  "landmarks": {
+   "bombA": [
+    317.4,
+    256.0
+   ],
+   "bombB": [
+    819.2,
+    409.6
+   ]
+  }
+ },
+ "de_nuke": {
+  "pos_x": -3453.0,
+  "pos_y": 2887.0,
+  "scale": 7.0,
+  "image": "/assets/maps/de_nuke_radar.png",
+  "size": 1024,
+  "landmarks": {
+   "bombA": [
+    593.9,
+    491.5
+   ],
+   "bombB": [
+    593.9,
+    593.9
+   ]
+  }
+ }
+}

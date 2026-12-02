@@ -1,0 +1,103 @@
+{
+ "furia": {
+  "name": "FURIA",
+  "aliases": [
+   "FURIA",
+   "Furia",
+   "FURIA Esports"
+  ],
+  "color": "#111417",
+  "logo": "/assets/teams/furia.svg",
+  "remote": null
+ },
+ "falcons": {
+  "name": "Falcons",
+  "aliases": [
+   "Falcons",
+   "Team Falcons"
+  ],
+  "color": "#00C97A",
+  "logo": "/assets/teams/falcons.svg",
+  "remote": null
+ },
+ "g2": {
+  "name": "G2",
+  "aliases": [
+   "G2",
+   "G2 Esports"
+  ],
+  "color": "#1F2023",
+  "logo": "/assets/teams/g2.svg",
+  "remote": null
+ },
+ "navi": {
+  "name": "NAVI",
+  "aliases": [
+   "NAVI",
+   "NaVi",
+   "Natus Vincere"
+  ],
+  "color": "#FFD500",
+  "logo": "/assets/teams/navi.svg",
+  "remote": null
+ },
+ "vitality": {
+  "name": "Vitality",
+  "aliases": [
+   "Vitality",
+   "Team Vitality"
+  ],
+  "color": "#FFE600",
+  "logo": "/assets/teams/vitality.svg",
+  "remote": null
+ },
+ "spirit": {
+  "name": "Spirit",
+  "aliases": [
+   "Spirit",
+   "Team Spirit"
+  ],
+  "color": "#F2C300",
+  "logo": "/assets/teams/spirit.svg",
+  "remote": null
+ },
+ "mouz": {
+  "name": "MOUZ",
+  "aliases": [
+   "MOUZ",
+   "Mousesports"
+  ],
+  "color": "#E10600",
+  "logo": "/assets/teams/mouz.svg",
+  "remote": null
+ },
+ "liquid": {
+  "name": "Liquid",
+  "aliases": [
+   "Liquid",
+   "Team Liquid"
+  ],
+  "color": "#0A47C8",
+  "logo": "/assets/teams/liquid.svg",
+  "remote": null
+ },
+ "faze": {
+  "name": "FaZe",
+  "aliases": [
+   "FaZe",
+   "FaZe Clan"
+  ],
+  "color": "#E4002B",
+  "logo": "/assets/teams/faze.svg",
+  "remote": null
+ },
+ "astralis": {
+  "name": "Astralis",
+  "aliases": [
+   "Astralis"
+  ],
+  "color": "#C8102E",
+  "logo": "/assets/teams/astralis.svg",
+  "remote": null
+ }
+}
