@@ -45,6 +45,42 @@ function setProgress(pct, stage) {
   if (stage) $("stage").textContent = stage;
 }
 
+/* ---------------------------------------------------------------- splash */
+function hideSplash() {
+  const el = $("splash-screen");
+  if (!el || el.dataset.done === "1") return;
+  el.dataset.done = "1";
+  el.classList.add("hide");
+  setTimeout(() => { el.style.display = "none"; el.remove(); }, 700);
+}
+
+async function bootSplash() {
+  const fill = $("splashFill"), tip = $("splashTip");
+  if (!fill) return;
+  let pct = 10;
+  const tick = setInterval(() => {
+    pct = Math.min(92, pct + 6 + Math.random() * 8);
+    fill.style.width = `${pct}%`;
+  }, 220);
+  const done = (ok) => {
+    clearInterval(tick);
+    fill.style.width = "100%";
+    if (tip) tip.textContent = ok ? "引擎就绪，正在进入…" : "本地引擎未响应，仍可尝试上传";
+    setTimeout(hideSplash, ok ? 260 : 900);
+  };
+  const started = Date.now();
+  while (Date.now() - started < 6000) {
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (r.ok) { done(true); return; }
+    } catch (e) { /* backend warming up */ }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  done(false);
+}
+
+bootSplash();
+
 /* ---------------------------------------------------------------- link input */
 const STEAM_ID_RE = /CSGO-[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}/i;
 const BLOCKED_HOSTS = ["5eplay.com", "5eplay", "wanmei.com", "csgo.wanmei.com", "perfectworld.com.cn",

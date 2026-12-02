@@ -8,6 +8,16 @@
 </head>
 <body class="upload-page">
 
+<div id="splash-screen" class="splash">
+  <div class="splash-bg"></div>
+  <div class="splash-inner">
+    <div class="splash-logo">CS2<span>DEMO ANALYZER</span></div>
+    <div class="splash-sub">本地解析引擎启动中 · 不会上传任何文件</div>
+    <div class="splash-bar"><i id="splashFill"></i></div>
+    <div class="splash-tip" id="splashTip">正在唤醒 Awpy 解析器…</div>
+  </div>
+</div>
+
 <header class="bar">
   <div class="brand"><span class="dot"></span> CS2 DEMO ANALYZER <small>本地 · 离线优先</small></div>
   <div class="bar-right"><span id="ver" class="muted">awpy engine</span></div>
@@ -76,6 +86,6 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/app.js?v=4"></script>
+<script src="/static/app.js?v=5"></script>
 </body>
 </html>

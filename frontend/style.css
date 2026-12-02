@@ -26,6 +26,47 @@ button { font: inherit; cursor: pointer; }
 select, input { font: inherit; color: var(--text); }
 h1, h2, h3, h4 { margin: 0; }
 
+/* ============================================================ splash */
+.splash {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(1200px 700px at 50% 20%, #0d1a26, #05080d 70%);
+  opacity: 1; transition: opacity .6s ease;
+}
+.splash.hide { opacity: 0; pointer-events: none; }
+.splash-bg {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(55,229,164,.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(55,229,164,.06) 1px, transparent 1px),
+    radial-gradient(circle at 22% 18%, rgba(78,161,255,.16), transparent 42%),
+    radial-gradient(circle at 78% 82%, rgba(244,195,60,.10), transparent 45%);
+  background-size: 54px 54px, 54px 54px, 100% 100%, 100% 100%;
+  mask-image: radial-gradient(circle at 50% 45%, #000 35%, transparent 78%);
+  -webkit-mask-image: radial-gradient(circle at 50% 45%, #000 35%, transparent 78%);
+}
+.splash-inner { position: relative; text-align: center; width: min(460px, 84vw); }
+.splash-logo {
+  font-size: 44px; font-weight: 800; letter-spacing: .06em; color: #f2f8ff;
+  text-shadow: 0 0 42px rgba(55,229,164,.45);
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+.splash-logo span {
+  display: block; margin-top: 6px; font-size: 12px; letter-spacing: .42em;
+  color: var(--accent); font-weight: 600;
+}
+.splash-sub { margin-top: 14px; font-size: 12px; color: #8b9ab0; }
+.splash-bar {
+  margin: 22px auto 0; height: 4px; width: 100%; border-radius: 4px;
+  background: rgba(120,150,185,.18); overflow: hidden;
+}
+.splash-bar i {
+  display: block; height: 100%; width: 8%;
+  background: linear-gradient(90deg, var(--accent), #6ad9ff);
+  border-radius: 4px; transition: width .35s ease;
+}
+.splash-tip { margin-top: 10px; font-size: 11px; color: #6d7c90; letter-spacing: .04em; }
+
 /* ============================================================ upload page */
 .upload-page { display: flex; flex-direction: column; min-height: 100vh; }
 .bar {

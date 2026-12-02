@@ -31,3 +31,7 @@ data/fake_replays/
 Thumbs.db
 desktop.ini
 .DS_Store
+# ---- desktop build ----
+build/
+dist/CS2DemoAnalyzer/
+*.spec.bak

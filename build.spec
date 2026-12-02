@@ -1,0 +1,71 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller spec: one-folder desktop build (no console window)."""
+from PyInstaller.utils.hooks import collect_submodules
+
+block_cipher = None
+
+datas = [
+    ("frontend", "frontend"),
+    ("assets", "assets"),
+    ("data/pro_players.json", "data"),
+    ("data/pro_teams.json", "data"),
+]
+
+hiddenimports = [
+    "app",
+    "parse_full",
+    "paths",
+    "flask",
+    "werkzeug",
+    "jinja2",
+    "click",
+    "itsdangerous",
+    "markupsafe",
+    "webview",
+    "webview.platforms.edgechromium",
+    "webview.platforms.winforms",
+    "clr_loader",
+    "pythonnet",
+    "clr",
+]
+hiddenimports += collect_submodules("webview")
+
+a = Analysis(
+    ["desktop.py"],
+    pathex=[],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["tkinter", "matplotlib.tests", "pytest", "IPython", "notebook"],
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="CS2DemoAnalyzer",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    disable_windowed_traceback=False,
+    icon="assets/app.ico",
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="CS2DemoAnalyzer",
+)

@@ -1,6 +1,6 @@
 name: release
 
-# 打 tag（如 v1.0.0）时自动打包，并把 zip 附到 GitHub Release 上。
+# tag 推送时：① 打源码 zip ②用 PyInstaller 打独立 EXE 文件夹并压成 zip ③上传到 Release
 on:
   push:
     tags:
@@ -13,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -26,14 +27,31 @@ jobs:
         run: |
           $v = (Get-Content VERSION -Raw).Trim()
           "value=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "version = $v"
 
-      - name: Build portable zip
+      - name: Build source zip
+        shell: pwsh
+        run: python tools/package_release.py
+
+      - name: Install desktop build deps
         shell: pwsh
         run: |
-          python tools/package_release.py
-          Get-ChildItem dist
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller pywebview flask awpy requests "polars<2.0"
 
-      - name: Upload artifact
+      - name: Build desktop EXE (one-folder)
+        shell: pwsh
+        run: pyinstaller build.spec --noconfirm --clean
+
+      - name: Zip desktop build
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.value }}"
+          $out = "dist/cs2-demo-analyzer-exe-v$v.zip"
+          Compress-Archive -Path "dist/CS2DemoAnalyzer/*" -DestinationPath $out -CompressionLevel Optimal
+          Get-ChildItem dist | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: cs2-demo-analyzer-v${{ steps.version.outputs.value }}
@@ -49,9 +67,10 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
-            ### 运行方式
-            1. 下载并解压 `cs2-demo-analyzer-v${{ steps.version.outputs.value }}.zip`
-            2. 双击 `start.bat`（首次会自动建虚拟环境并安装依赖，需要 Python 3.11–3.13）
-            3. 浏览器会打开 http://127.0.0.1:8765 ，把 `.dem` 拖进去即可
+            ### 两种包
+            - `cs2-demo-analyzer-exe-v${{ steps.version.outputs.value }}.zip`：**独立桌面版**，解压后双击 `CS2DemoAnalyzer.exe`。
+              无需安装 Python；原生窗口 1280×800；无黑框控制台；带 CS2 风格开场动画。
+            - `cs2-demo-analyzer-v${{ steps.version.outputs.value }}.zip`：源码版，需要 Python 3.11–3.13，双击 `start.bat`。
 
-            依赖：`flask==3.0.3` / `awpy==2.0.1` / `requests==2.32.3` / `polars<2.0`
+            桌面版首次启动会在 `%LOCALAPPDATA%\\CS2DemoAnalyzer` 建立数据目录（缓存/上传/解析结果都在本机）。
+            依赖：flask 3.0.3 / awpy 2.0.1 / requests 2.32.3 / polars<2.0 / pywebview 6.2.1

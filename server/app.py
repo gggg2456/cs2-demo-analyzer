@@ -19,23 +19,24 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import parse_full
 
-ROOT = Path(__file__).resolve().parents[1]
-FRONTEND = ROOT / "frontend"
-DATA = ROOT / "data"
-ASSETS = ROOT / "assets"
-RUNS = DATA / "runs"
-UPLOADS = DATA / "uploads"
-AVATARS = DATA / "avatars"
+import paths
+
+ROOT = paths.RES
+FRONTEND = paths.FRONTEND
+DATA = paths.DATA
+ASSETS = paths.ASSETS
+RUNS = paths.RUNS
+UPLOADS = paths.UPLOADS
+AVATARS = paths.AVATARS
 for d in (RUNS, UPLOADS, AVATARS):
     d.mkdir(parents=True, exist_ok=True)
 
-MAPS_PATH = ASSETS / "maps" / "maps.json"
+MAPS_PATH = paths.MAPS_PATH
 MAPS = json.loads(MAPS_PATH.read_text(encoding="utf-8")) if MAPS_PATH.exists() else {}
 
 TEAMS_PATH = DATA / "pro_teams.json"
-AVATAR_CACHE_PATH = DATA / "avatar_cache.json"
-LOGOS = DATA / "logos"
-LOGOS.mkdir(parents=True, exist_ok=True)
+AVATAR_CACHE_PATH = paths.AVATAR_CACHE_PATH
+LOGOS = paths.LOGOS
 CACHE_LOCK = threading.Lock()
 
 JOBS = {}
