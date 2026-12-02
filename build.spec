@@ -27,12 +27,31 @@ hiddenimports = [
     "clr_loader",
     "pythonnet",
     "clr",
+    # analysis runs through server/ imports -> declare the heavy runtime deps explicitly
+    "polars",
+    "polars.polars",
+    "awpy",
+    "numpy",
+    "scipy",
+    "loguru",
+    "demoparser2",
+    "pandas",
+    "pyarrow",
+    "requests",
+    "urllib3",
+    "certifi",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageDraw",
+    "PIL.ImageFont",
 ]
 hiddenimports += collect_submodules("webview")
+hiddenimports += collect_submodules("awpy")
+hiddenimports += collect_submodules("polars") if False else []  # polars submodules are C-backed
 
 a = Analysis(
     ["desktop.py"],
-    pathex=[],
+    pathex=["server", "."],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,
