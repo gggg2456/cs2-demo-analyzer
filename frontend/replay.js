@@ -19,7 +19,7 @@ const RADAR = 1024;
 const state = {
   boot: null, replay: null, players: [], bySteam: new Map(),
   tab: "heatmap", heatMode: "density", heatSide: "all", heatPlayer: "all",
-  viewMode: "single", focusId: null, teamSide: "T", pathView: "trail",
+  viewMode: "single", focusId: null, teamSide: "T", pathView: "all",
   radarA: null, radarB: null,
   pathRound: 1, pathDetail: null, pathT: 0, pathPlaying: false, pathSpeed: 1, pathRaf: 0,
   currentRound: 1, currentFrameIndex: 0,
@@ -883,6 +883,11 @@ function renderGrenades() {
       chip.classList.add("active");
       const card = [...document.querySelectorAll(".pcard")].find(
         (c) => c.querySelector(".who b")?.textContent === g.thrower);
+      const thrower = state.players.find((p) => p.name === g.thrower);
+      if (thrower) {
+        state.focusId = thrower.steamid;
+        state.viewMode = "single";
+      }
       if (card) {
         card.classList.remove("flash");
         void card.offsetWidth;
@@ -930,21 +935,21 @@ function pathIndices() {
 }
 
 function visibleGrenades() {
+  // every grenade of the round is drawn; in single/team view the others are dimmed
+  // instead of being hidden (a hidden map with a full list looked like a bug).
   const d = state.pathDetail;
   if (!d) return [];
-  const idx = pathIndices();
-  const names = new Set(idx.map((i) => state.players[i] && state.players[i].name).filter(Boolean));
-  const single = state.viewMode === "single";
+  const focusName = (state.bySteam.get(state.focusId) || {}).name;
+  const teamNames = new Set(state.players.filter((p) => p.side === state.teamSide).map((p) => p.name));
   return (d.grenades || [])
     .filter((g) => g.sec <= state.pathT + 0.001)
-    .filter((g) => (single ? names.has(g.thrower) : state.viewMode === "team" ? names.has(g.thrower) : true))
-    .map((g) => ({
-      ...g,
-      color: (() => {
-        const pl = state.players.find((q) => q.name === g.thrower);
-        return pl ? playerColor(pl) : "#9fb3c8";
-      })(),
-    }));
+    .map((g) => {
+      const pl = state.players.find((q) => q.name === g.thrower);
+      let dim = false;
+      if (state.viewMode === "single" && focusName) dim = g.thrower !== focusName;
+      if (state.viewMode === "team") dim = !teamNames.has(g.thrower);
+      return { ...g, dim, color: pl ? playerColor(pl) : "#9fb3c8" };
+    });
 }
 
 function drawArrow(ctx, x1, y1, x2, y2, color) {
@@ -1033,53 +1038,65 @@ function drawTrailLayer(ctx, frames, idx, targets) {
 
 function drawNadeLayer(ctx, nades) {
   const scale = nadeScale();
-  const R_SMOKE = 144 / scale;
-  const R_FIRE = 150 / scale;
+  const R_SMOKE = Math.max(30, 144 / scale);
+  const R_FIRE = Math.max(28, 170 / scale);
   // only the DETONATION point is drawn: no throw origin, no flight line
   nades.forEach((g) => {
     if (!g.px || !Array.isArray(g.px)) return;
     const [x, y] = g.px;
+    const alpha = g.dim ? 0.25 : 1;
     if (g.type === "smoke") {
-      ctx.globalAlpha = 0.30;
-      ctx.fillStyle = g.color;
+      const grad = ctx.createRadialGradient(x, y, R_SMOKE * 0.12, x, y, R_SMOKE);
+      grad.addColorStop(0, g.color + "e6");
+      grad.addColorStop(0.65, g.color + "88");
+      grad.addColorStop(1, g.color + "33");
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = grad;
       ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = 0.85;
-      ctx.strokeStyle = g.color; ctx.lineWidth = 2;
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.strokeStyle = g.color; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = g.color;
-      ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = "#0a1219";
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = g.color; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.stroke();
     } else if (g.type === "fire") {
-      ctx.globalAlpha = 0.34;
+      ctx.globalAlpha = alpha * 0.6;
       ctx.fillStyle = g.color;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.arc(x, y, R_FIRE, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
+      ctx.arc(x, y, R_FIRE, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
       ctx.closePath(); ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = g.color;
-      ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
-    } else {
-      ctx.fillStyle = g.color;
-      ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.strokeStyle = g.color; ctx.lineWidth = 1.6;
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = g.color; ctx.lineWidth = 2.5;
       ctx.beginPath();
-      if (g.type === "flash") {
-        for (let k = 0; k < 4; k++) {
-          const a = (Math.PI / 2) * k + Math.PI / 4;
-          ctx.moveTo(x + Math.cos(a) * 9, y + Math.sin(a) * 9);
-          ctx.lineTo(x + Math.cos(a) * 15, y + Math.sin(a) * 15);
-        }
-      } else {
-        for (let k = 0; k < 6; k++) {
-          const a = (Math.PI / 3) * k;
-          ctx.moveTo(x + Math.cos(a) * 9, y + Math.sin(a) * 9);
-          ctx.lineTo(x + Math.cos(a) * 15, y + Math.sin(a) * 15);
-        }
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, R_FIRE, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
+      ctx.closePath(); ctx.stroke();
+      ctx.fillStyle = g.color;
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+    } else {
+      const glow = ctx.createRadialGradient(x, y, 2, x, y, 28);
+      glow.addColorStop(0, g.color + "cc");
+      glow.addColorStop(1, g.color + "00");
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(x, y, 28, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = g.color;
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,.75)"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = g.color; ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      const spokes = g.type === "flash" ? 4 : 6;
+      for (let k = 0; k < spokes; k++) {
+        const a = (Math.PI * 2 / spokes) * k + Math.PI / 8;
+        ctx.moveTo(x + Math.cos(a) * 10, y + Math.sin(a) * 10);
+        ctx.lineTo(x + Math.cos(a) * 17, y + Math.sin(a) * 17);
       }
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
   });
 }
 
