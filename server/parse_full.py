@@ -46,6 +46,47 @@ def _num(v, default=None):
     return f if math.isfinite(f) else default
 
 
+def compute_team_scores(rounds, round_sides):
+    """Attribute every round win to a TEAM (sides swap at halftime), not to a side.
+
+    round_sides[i] maps steamid -> "T"/"CT" at the start of round i.
+    Returns (side_score, draws, team_wins, side_team) where side_score is keyed by the
+    side each team holds at the END of the match, so the HUD labels stay truthful.
+    """
+    if not rounds or not round_sides:
+        return {"T": 0, "CT": 0}, 0, {"A": 0, "B": 0}, {"T": "A", "CT": "B"}
+    first = round_sides[0] or {}
+    team_a = {sid for sid, side in first.items() if side == "T"}
+    team_b = {sid for sid, side in first.items() if side == "CT"}
+    wins = {"A": 0, "B": 0}
+    draws = 0
+    for rd, sm in zip(rounds, round_sides):
+        winner = rd.get("winner")
+        if winner not in ("T", "CT"):
+            draws += 1
+            continue
+        sm = sm or first
+        a = sum(1 for sid in team_a if sm.get(sid) == winner)
+        b = sum(1 for sid in team_b if sm.get(sid) == winner)
+        if a == 0 and b == 0:
+            draws += 1
+        elif a >= b:
+            wins["A"] += 1
+        else:
+            wins["B"] += 1
+
+    end = round_sides[-1] or first
+
+    def team_at(side):
+        a = sum(1 for sid in team_a if end.get(sid) == side)
+        b = sum(1 for sid in team_b if end.get(sid) == side)
+        return "A" if a >= b else "B"
+
+    side_team = {"T": team_at("T"), "CT": team_at("CT")}
+    side_score = {"T": wins[side_team["T"]], "CT": wins[side_team["CT"]]}
+    return side_score, draws, wins, side_team
+
+
 def _side(team_num):
     return SIDE.get(int(_num(team_num, 0) or 0))
 
@@ -454,10 +495,16 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
                         "survival": round(100.0 * (total_rounds - s["deaths"]) / max(1, total_rounds), 1)},
         })
 
-    score = {"T": 0, "CT": 0}
+    # score must follow TEAMS, not sides: teams swap sides at halftime
+    round_sides = []
     for rd in rounds:
-        if rd["winner"] in score:
-            score[rd["winner"]] += 1
+        sm = {}
+        for row in rows_by_tick.get(rd["start_tick"]) or []:
+            side = _side(row.get("team_num"))
+            if side:
+                sm[str(row["steamid"])] = side
+        round_sides.append(sm)
+    score, draws, team_wins, side_team = compute_team_scores(rounds, round_sides)
 
     replay = {
         "runId": run_dir.name, "map": game_map, "mode": mode, "myId": my_id,
@@ -475,7 +522,9 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
         "plants": plants,
         "meta": {"roundCount": total_rounds, "elapsed": round(time.time() - t_start, 1),
                  "warnings": warnings,
-                 "durationSec": round(sum(rd["duration"] for rd in rounds), 0)},
+                 "durationSec": round(sum(rd["duration"] for rd in rounds), 0),
+                 "draws": draws, "teamWins": team_wins, "sideTeam": side_team,
+                 "scoreMethod": "round_end + halftime-aware team attribution"},
     }
     (run_dir / "replay.json").write_text(json.dumps(replay, ensure_ascii=False), encoding="utf-8")
     summary = {"runId": run_dir.name, "map": game_map, "players": len(players),

@@ -145,8 +145,15 @@ function renderHeader() {
   $("scoreCT").textContent = r.teams?.CT?.score ?? 0;
   $("hudRound").textContent = `ROUND ${r.meta?.roundCount ?? 0}`;
   $("hudMap").textContent = (r.map || "").replace(/^de_/, "").toUpperCase();
-  $("hudRounds").textContent = `${r.meta?.durationSec ?? 0}s · ${r.tickRate ?? "?"} tick`;
-  $("hudClock").textContent = `${r.teams?.T?.score ?? 0} : ${r.teams?.CT?.score ?? 0}`;
+  const sT = r.teams?.T?.score ?? 0;
+  const sCT = r.teams?.CT?.score ?? 0;
+  const draws = r.meta?.draws ?? 0;
+  const ended = r.meta?.roundCount ?? 0;
+  const drawLabel = sT === sCT ? ` · 平局${draws ? ` (${draws} 回合打平)` : ""}` : "";
+  $("hudRounds").textContent =
+    `${ended} 回合 · ${r.meta?.durationSec ?? 0}s · ${r.tickRate ?? "?"} tick${drawLabel}`;
+  $("hudClock").textContent = `${sT} : ${sCT}`;
+  $("hudClock").title = "比分按战队归属统计（半场换边不会算反）；平局回合单独计数";
   applyTeamBadge("T");
   applyTeamBadge("CT");
 }
