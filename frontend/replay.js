@@ -863,31 +863,30 @@ async function loadRoundDetail(n, { resetTime = true } = {}) {
 
 function renderGrenades() {
   const host = $("grenadeList");
+  if (!host) return;
   host.innerHTML = "";
-  const gs = (state.pathDetail?.grenades || []).slice().sort((a, b) => a.sec - b.sec);
-  if (!gs.length) { host.innerHTML = '<span class="muted">本回合没有解析到道具落点</span>'; return; }
-  gs.forEach((g) => {
+  const active = visibleGrenades().slice().sort((a, b) => a.sec - b.sec);
+  if (!active.length) {
+    host.innerHTML = '<span class="muted">当前时刻没有生效中的道具（拖动时间轴查看）</span>';
+    return;
+  }
+  active.forEach((g) => {
     const chip = document.createElement("span");
     chip.className = `chip ${g.type}`;
-    chip.textContent = `${g.sec.toFixed(0)}s ${g.thrower || "?"} · ${{ smoke: "烟", fire: "火", flash: "闪", he: "雷" }[g.type] || g.type}`;
+    chip.style.borderColor = g.color;
+    const left = Math.max(0, Math.ceil(g.sec + g.life - state.pathT));
+    chip.textContent = `${g.sec.toFixed(0)}s ${g.thrower || "?"} · ` +
+      `${{ smoke: "烟", fire: "火", flash: "闪", he: "雷" }[g.type] || g.type} · 剩 ${left}s`;
     chip.onclick = () => {
-      // jump exactly to the detonation moment, pause, and flash the thrower's card
       state.pathT = Math.max(0, Math.min(g.sec, state.pathDetail?.duration || g.sec));
       state.pathPlaying = false;
       $("pathPlay").textContent = "播放";
-      if (state.pathView === "trail") {
-        state.pathView = "nade";
-        syncViewUI();
-      }
+      const thrower = state.players.find((p) => p.name === g.thrower);
+      if (thrower) { state.focusId = thrower.steamid; state.viewMode = "single"; }
       host.querySelectorAll(".chip.active").forEach((c) => c.classList.remove("active"));
       chip.classList.add("active");
       const card = [...document.querySelectorAll(".pcard")].find(
         (c) => c.querySelector(".who b")?.textContent === g.thrower);
-      const thrower = state.players.find((p) => p.name === g.thrower);
-      if (thrower) {
-        state.focusId = thrower.steamid;
-        state.viewMode = "single";
-      }
       if (card) {
         card.classList.remove("flash");
         void card.offsetWidth;
@@ -934,22 +933,179 @@ function pathIndices() {
   return state.players.map((_, i) => i);
 }
 
+const NADE_LIFE = { smoke: 18, fire: 7, flash: 1.0, he: 1.0 };
+
+function nadeLife(g) { return NADE_LIFE[g.type] != null ? NADE_LIFE[g.type] : 1.0; }
+
 function visibleGrenades() {
-  // every grenade of the round is drawn; in single/team view the others are dimmed
-  // instead of being hidden (a hidden map with a full list looked like a bug).
   const d = state.pathDetail;
   if (!d) return [];
+  const t = state.pathT || 0;
   const focusName = (state.bySteam.get(state.focusId) || {}).name;
   const teamNames = new Set(state.players.filter((p) => p.side === state.teamSide).map((p) => p.name));
   return (d.grenades || [])
-    .filter((g) => g.sec <= state.pathT + 0.001)
+    .filter((g) => {
+      const life = nadeLife(g);
+      return t >= g.sec - 0.001 && t <= g.sec + life + 0.001;
+    })
     .map((g) => {
+      const life = nadeLife(g);
       const pl = state.players.find((q) => q.name === g.thrower);
       let dim = false;
       if (state.viewMode === "single" && focusName) dim = g.thrower !== focusName;
       if (state.viewMode === "team") dim = !teamNames.has(g.thrower);
-      return { ...g, dim, color: pl ? playerColor(pl) : "#9fb3c8" };
+      return {
+        ...g, life,
+        age: Math.max(0, t - g.sec),
+        phase: Math.min(1, Math.max(0, (t - g.sec) / Math.max(0.001, life))),
+        dim,
+        color: pl ? playerColor(pl) : "#9fb3c8",
+      };
     });
+}
+
+/* cluster same-type grenades that land almost on top of each other */
+function clusterGrenades(nades) {
+  const groups = [];
+  nades.forEach((g) => {
+    if (!g.px) return;
+    const hit = groups.find((grp) => grp.type === g.type &&
+      Math.hypot(grp.cx - g.px[0], grp.cy - g.px[1]) < 22);
+    if (hit) {
+      hit.items.push(g);
+      hit.cx = (hit.cx * (hit.items.length - 1) + g.px[0]) / hit.items.length;
+      hit.cy = (hit.cy * (hit.items.length - 1) + g.px[1]) / hit.items.length;
+    } else {
+      groups.push({ type: g.type, cx: g.px[0], cy: g.px[1], items: [g] });
+    }
+  });
+  groups.forEach((grp) => {
+    grp.items.forEach((g, i) => {
+      if (grp.items.length === 1) { g.ox = 0; g.oy = 0; return; }
+      const ang = (Math.PI * 2 * i) / grp.items.length;
+      g.ox = Math.cos(ang) * 3.5;
+      g.oy = Math.sin(ang) * 3.5;
+    });
+  });
+  return groups;
+}
+
+/* deterministic jagged fire polygon */
+function firePath(ctx, x, y, r, seed) {
+  const pts = 15;
+  let s0 = 0;
+  for (let i = 0; i < String(seed).length; i++) s0 = (s0 * 31 + String(seed).charCodeAt(i)) % 100000;
+  const rnd = () => {
+    s0 = (s0 * 1103515245 + 12345) % 2147483648;
+    return s0 / 2147483648;
+  };
+  ctx.beginPath();
+  for (let i = 0; i <= pts; i++) {
+    const a = (Math.PI * 2 * i) / pts;
+    const rr = r * (0.72 + rnd() * 0.42);
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawNadeLayer(ctx, nades) {
+  const scale = nadeScale();
+  const R_SMOKE = Math.max(24, 144 / scale);   // CS2: 288 units diameter
+  const R_FIRE = Math.max(24, 150 / scale);    // CS2: ~300 units diameter
+  const groups = clusterGrenades(nades);
+
+  groups.forEach((grp) => {
+    grp.items.forEach((g, i) => {
+      if (!g.px || !Array.isArray(g.px)) return;
+      const x = g.px[0] + (g.ox || 0), y = g.px[1] + (g.oy || 0);
+      const alpha = g.dim ? 0.22 : 1;
+      const many = grp.items.length > 1;
+
+      if (g.type === "smoke") {
+        // soft fill (semi transparent), crisp player-coloured boundary
+        const fill = ctx.createRadialGradient(x, y, R_SMOKE * 0.1, x, y, R_SMOKE);
+        fill.addColorStop(0, "rgba(226,232,240,0.34)");
+        fill.addColorStop(0.72, "rgba(203,213,225,0.26)");
+        fill.addColorStop(1, "rgba(148,163,184,0.10)");
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = fill;
+        ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.fill();
+        // border: thick, player colour, brighter for stacks
+        ctx.globalAlpha = alpha * (many ? 1 : 0.95);
+        ctx.strokeStyle = g.color;
+        ctx.lineWidth = many ? 3.5 : 2.4;
+        ctx.beginPath(); ctx.arc(x, y, R_SMOKE - 1, 0, Math.PI * 2); ctx.stroke();
+        // inner ring keeps overlapping circles distinguishable
+        if (many) {
+          ctx.globalAlpha = alpha * 0.7;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.arc(x, y, R_SMOKE - 5, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = "#0a1219";
+        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = g.color; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.stroke();
+      } else if (g.type === "fire") {
+        const grow = 0.65 + 0.35 * g.phase;   // spreads outward over its 7 s life
+        const rr = R_FIRE * grow;
+        ctx.globalAlpha = alpha * (0.85 - 0.25 * g.phase);
+        const grad = ctx.createRadialGradient(x, y, rr * 0.15, x, y, rr);
+        grad.addColorStop(0, "rgba(255,170,60,0.55)");
+        grad.addColorStop(0.55, "rgba(255,69,0,0.42)");
+        grad.addColorStop(1, "rgba(180,40,0,0.16)");
+        ctx.fillStyle = grad;
+        firePath(ctx, x, y, rr, String(g.round) + g.sec);
+        ctx.fill();
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.strokeStyle = "rgba(255,120,40,0.75)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        // ember spots
+        ctx.globalAlpha = alpha * 0.9;
+        for (let k = 0; k < 7; k++) {
+          const a = (k / 7) * Math.PI * 2;
+          const d = rr * (0.25 + 0.5 * ((k * 37) % 10) / 10);
+          ctx.fillStyle = k % 2 ? "rgba(255,214,102,0.85)" : "rgba(255,140,40,0.9)";
+          ctx.beginPath();
+          ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, 2.2 + (k % 3), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        // flash / he: expanding shock ring over ~1 s
+        const rr = 10 + 46 * g.phase;
+        const fade = 1 - g.phase;
+        ctx.globalAlpha = alpha * fade;
+        ctx.strokeStyle = g.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.stroke();
+        const glow = ctx.createRadialGradient(x, y, 2, x, y, 20);
+        glow.addColorStop(0, g.color + "cc");
+        glow.addColorStop(1, g.color + "00");
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(x, y, 20, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = g.color;
+        ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    });
+
+    // stack badge
+    if (grp.items.length > 1) {
+      const g0 = grp.items[0];
+      const x = grp.cx, y = grp.cy - (g0.type === "smoke" ? 0 : 0);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "rgba(6,10,15,0.82)";
+      ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "700 10px Segoe UI";
+      ctx.textAlign = "center";
+      ctx.fillText("x" + grp.items.length, x, y + 3.5);
+    }
+  });
 }
 
 function drawArrow(ctx, x1, y1, x2, y2, color) {
@@ -1122,11 +1278,12 @@ function drawPath() {
   const idx = frames.indexOf(cur);
   state.currentFrameIndex = idx;
 
-  if (state.pathView !== "nade") {
-    drawTrailLayer(ctx, frames, idx, pathIndices());
-  }
+  // order: base map -> nade coverage -> trails -> player dots/death X -> kill lines
   if (state.pathView !== "trail") {
     drawNadeLayer(ctx, visibleGrenades());
+  }
+  if (state.pathView !== "nade") {
+    drawTrailLayer(ctx, frames, idx, pathIndices());
   }
   if (state.pathView === "all") {
     (d.kills || []).forEach((k) => {
@@ -1156,6 +1313,7 @@ function drawPath() {
   if (clockEl) clockEl.textContent = `${state.pathT.toFixed(1)}s`;
   updateDynamicStats();
   renderViewBar();
+  renderGrenades();
   scheduleLive();
 }
 
@@ -1915,6 +2073,10 @@ window.RL = {
   loadRoundDetail,
   setTone,
   pathStats,
+  nadeDebug: () => ({
+    active: visibleGrenades().map((g) => ({ type: g.type, thrower: g.thrower, sec: g.sec, age: +g.age.toFixed(2) })),
+    clusters: clusterGrenades(visibleGrenades()).map((c) => ({ type: c.type, n: c.items.length })),
+  }),
   renderAll,
   renderLive,
   liveSnapshot,
