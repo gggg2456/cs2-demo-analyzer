@@ -1,11 +1,25 @@
 /* CS2 Demo Analyzer - analysis page: HUD, charts, AI coach. No frameworks. */
 const $ = (id) => document.getElementById(id);
 const SIDE_COLOR = { T: "#f4c33c", CT: "#4ea1ff" };
+
+/* fixed per-player colours: same hue on cards and on the map */
+const PLAYER_COLORS = ["#c792ea", "#7ee787", "#ffd166", "#4ea1ff", "#ff8fa3",
+  "#5ce1e6", "#f5a97f", "#b3f36b", "#f472b6", "#a3b18a"];
+
+function playerColor(p) {
+  if (!p) return "#8b9ab0";
+  const i = state.players.findIndex((x) => x.steamid === p.steamid);
+  return PLAYER_COLORS[(i < 0 ? 0 : i) % PLAYER_COLORS.length];
+}
+function focusIndex() { return state.players.findIndex((p) => p.steamid === state.focusId); }
+function nadeScale() { return (state.replay && state.replay.radar && state.replay.radar.scale) || 5.0; }
+
 const RADAR = 1024;
 
 const state = {
   boot: null, replay: null, players: [], bySteam: new Map(),
   tab: "heatmap", heatMode: "density", heatSide: "all", heatPlayer: "all",
+  viewMode: "single", focusId: null, teamSide: "T", pathView: "trail",
   radarA: null, radarB: null,
   pathRound: 1, pathDetail: null, pathT: 0, pathPlaying: false, pathSpeed: 1, pathRaf: 0,
   currentRound: 1, currentFrameIndex: 0,
@@ -82,8 +96,11 @@ async function boot() {
   state.radarA = state.players[0]?.steamid || null;
   state.radarB = state.players[5]?.steamid || state.players[1]?.steamid || null;
 
+  state.focusId = state.focusId || (state.players[0] && state.players[0].steamid) || null;
   renderHeader();
   renderPlayerCards();
+  syncViewUI();
+  renderViewBar();
   if (replay.radar) {
     radarImg.onload = () => { radarReady = true; drawHeatmap(); drawPath(); };
     radarImg.onerror = () => { radarReady = false; drawHeatmap(); drawPath(); };
@@ -161,10 +178,25 @@ function renderHeader() {
 function renderPlayerCards() {
   const mk = (host, side) => {
     host.innerHTML = "";
+    const hdr = document.createElement("div");
+    hdr.className = `team-stat ${side.toLowerCase()}`;
+    hdr.id = side === "T" ? "teamTStat" : "teamCTStat";
+    hdr.innerHTML = `<span class="side-tag">${side}</span>` +
+      `<span class="js-team-k">K 0</span><span class="js-team-alive">存活 0</span>`;
+    host.appendChild(hdr);
     state.players.filter((p) => p.side === side).forEach((p) => {
+      const color = playerColor(p);
       const card = document.createElement("div");
-      card.className = `pcard ${side.toLowerCase()}`;
+      card.className = `pcard ${side.toLowerCase()}` + (p.steamid === state.focusId ? " selected" : "");
       card.dataset.steamid = p.steamid;
+      card.style.setProperty("--pcolor", color);
+      card.style.borderLeftColor = color;
+      card.onclick = () => {
+        state.focusId = p.steamid;
+        state.viewMode = "single";
+        syncViewUI();
+        renderAll();
+      };
       const av = document.createElement("div");
       av.className = "avatar";
       const who = document.createElement("div");
@@ -184,7 +216,6 @@ function renderPlayerCards() {
   mk($("sideCT"), "CT");
   updateDynamicStats(true);
 }
-
 
 /* ------------------------------------------------------------------ dynamic panel stats */
 function computeDynamic(round, t) {
@@ -261,6 +292,28 @@ function updateDynamicStats(force = false) {
     const deadEl = card.querySelector(".js-dead");
     if (deadEl) deadEl.hidden = !row.dead;
   });
+
+  const agg = (side) => {
+    const ids = state.players.filter((p) => p.side === side).map((p) => p.steamid);
+    let k = 0, alive = 0;
+    ids.forEach((sid) => {
+      const r = dyn.get(sid);
+      if (r) { k += r.k; alive += r.dead ? 0 : 1; }
+    });
+    return { k, alive };
+  };
+  const tAgg = agg("T"), cAgg = agg("CT");
+  const tStat = $("teamTStat"), cStat = $("teamCTStat");
+  if (tStat) {
+    const kEl = tStat.querySelector(".js-team-k"), aEl = tStat.querySelector(".js-team-alive");
+    if (kEl) kEl.textContent = `K ${tAgg.k}`;
+    if (aEl) aEl.textContent = `存活 ${tAgg.alive}`;
+  }
+  if (cStat) {
+    const kEl = cStat.querySelector(".js-team-k"), aEl = cStat.querySelector(".js-team-alive");
+    if (kEl) kEl.textContent = `K ${cAgg.k}`;
+    if (aEl) aEl.textContent = `存活 ${cAgg.alive}`;
+  }
 }
 
 /* ------------------------------------------------------------------ tabs */
@@ -285,13 +338,6 @@ $("tabs").addEventListener("click", (e) => {
 
 /* ------------------------------------------------------------------ heatmap */
 function fillSelectors() {
-  const heat = $("heatPlayer");
-  state.players.forEach((p) => {
-    const o = document.createElement("option");
-    o.value = p.steamid;
-    o.textContent = `${p.side} · ${p.name}`;
-    heat.appendChild(o);
-  });
   const a = $("radarA"), b = $("radarB");
   state.players.forEach((p) => {
     for (const sel of [a, b]) {
@@ -305,30 +351,34 @@ function fillSelectors() {
   if (state.radarB) b.value = state.radarB;
 }
 
+function heatPass() {
+  if (state.viewMode === "single") {
+    const me = state.bySteam.get(state.focusId);
+    return (p) => !!me && p.steamid === me.steamid;
+  }
+  if (state.viewMode === "team") return (p) => p.side === state.teamSide;
+  return () => true;
+}
+
 function heatPoints() {
-  const side = $("heatSide").value;
-  const who = $("heatPlayer").value;
+  const pass = heatPass();
   const pts = [];
-  const pass = (p) => (side === "all" || p.side === side) && (who === "all" || p.steamid === who);
-  const idxAllowed = new Set(state.players.filter(pass).map((p, i) => state.players.indexOf(p)));
   if (state.heatMode === "density") {
     (state.replay.positions || []).forEach((rp) => {
       rp.frames.forEach((f) => {
         f.rows.forEach((row) => {
-          if (idxAllowed.has(row[0]) && row[4]) pts.push([row[1], row[2]]);
+          const p = state.players[row[0]];
+          if (p && pass(p) && row[4]) pts.push([row[1], row[2]]);
         });
       });
     });
   } else {
-    const key = state.heatMode === "fight" ? "vpx" : "vpx";
     (state.replay.kills || []).forEach((k) => {
       const a = state.bySteam.get(k.attackerSteamid);
       const v = state.bySteam.get(k.victimSteamid);
-      const relevant = (a && pass(a)) || (v && pass(v));
-      if (!relevant) return;
+      if (!((a && pass(a)) || (v && pass(v)))) return;
       if (state.heatMode === "fight") {
         if (k.apx && k.vpx) pts.push([(k.apx[0] + k.vpx[0]) / 2, (k.apx[1] + k.vpx[1]) / 2]);
-        else if (k[key]) pts.push(k[key]);
       } else if (k.vpx) {
         pts.push(k.vpx);
       }
@@ -422,18 +472,88 @@ function drawLandmarks(ctx) {
   });
 }
 
-["heatSide", "heatPlayer"].forEach((id) => {
-  $(id).addEventListener("change", () => {
-    state.heatSide = $("heatSide").value;
-    state.heatPlayer = $("heatPlayer").value;
-    drawHeatmap();
+/* ---- global view switch: single / team / compare ---- */
+function syncViewUI() {
+  document.querySelectorAll("#viewSeg button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === state.viewMode);
   });
+  const teamSeg = $("teamSeg");
+  if (teamSeg) teamSeg.hidden = state.viewMode !== "team";
+  document.querySelectorAll("#teamSeg button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.team === state.teamSide);
+  });
+  document.querySelectorAll(".pcard").forEach((c) => {
+    c.classList.toggle("selected", state.viewMode === "single" && c.dataset.steamid === state.focusId);
+  });
+  document.querySelectorAll("#pathViewSeg button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.pv === state.pathView);
+  });
+  const legend = $("nadeLegend");
+  if (legend) legend.hidden = state.pathView === "trail";
+}
+
+function renderViewBar() {
+  const el = $("viewBarText");
+  if (!el) return;
+  const round = state.currentRound || state.pathRound || 1;
+  const t = state.pathT || 0;
+  const dyn = computeDynamic(round, t);
+  const sum = (side) => {
+    const ids = state.players.filter((p) => p.side === side).map((p) => p.steamid);
+    let k = 0, alive = 0;
+    ids.forEach((sid) => {
+      const row = dyn.get(sid);
+      if (row) { k += row.k; alive += row.dead ? 0 : 1; }
+    });
+    return { k, alive };
+  };
+  const T = sum("T"), C = sum("CT");
+  if (state.viewMode === "single") {
+    const me = state.bySteam.get(state.focusId) || state.players[0];
+    const row = me ? dyn.get(me.steamid) : null;
+    el.innerHTML = me
+      ? `<b style="color:${playerColor(me)}">${me.name}</b> · K <b>${row?.k ?? 0}</b> / D ${row?.d ?? 0} · ADR ${(row?.adr ?? 0).toFixed(1)}`
+      : "未选中选手";
+  } else if (state.viewMode === "team") {
+    const b = state.teamSide === "T" ? T : C;
+    el.innerHTML = `<span class="${state.teamSide === "T" ? "t" : "ct"}">${state.teamSide} 方</span> · ` +
+      `本回合击杀 <b>${b.k}</b> · 存活 <b>${b.alive}</b>/5`;
+  } else {
+    el.innerHTML = `<span class="t">T 击杀 ${T.k}</span> vs <span class="ct">CT 击杀 ${C.k}</span> · ` +
+      `存活 ${T.alive} vs ${C.alive}`;
+  }
+}
+
+function renderAll() {
+  syncViewUI();
+  renderViewBar();
+  renderPlayerCards();
+  drawHeatmap();
+  drawPath();
+  renderLive();
+}
+
+document.querySelectorAll("#viewSeg button").forEach((b) => {
+  b.onclick = () => {
+    state.viewMode = b.dataset.view;
+    if (state.viewMode === "single" && !state.focusId && state.players.length) {
+      state.focusId = state.players[0].steamid;
+    }
+    renderAll();
+  };
+});
+document.querySelectorAll("#teamSeg button").forEach((b) => {
+  b.onclick = () => { state.teamSide = b.dataset.team; renderAll(); };
+});
+document.querySelectorAll("#pathViewSeg button").forEach((b) => {
+  b.onclick = () => { state.pathView = b.dataset.pv; syncViewUI(); drawPath(); };
 });
 document.querySelectorAll("#heatMode button").forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll("#heatMode button").forEach((x) => x.classList.toggle("active", x === b));
     state.heatMode = b.dataset.mode;
     drawHeatmap();
+    renderViewBar();
   };
 });
 
@@ -776,6 +896,179 @@ function frameAt(frames, t) {
   return frames[lo];
 }
 
+/* ---------------- path layers: trails / grenades / kills ---------------- */
+function pathIndices() {
+  if (state.viewMode === "single") {
+    const i = focusIndex();
+    return i >= 0 ? [i] : [];
+  }
+  if (state.viewMode === "team") {
+    return state.players.map((p, i) => (p.side === state.teamSide ? i : -1)).filter((i) => i >= 0);
+  }
+  return state.players.map((_, i) => i);
+}
+
+function visibleGrenades() {
+  const d = state.pathDetail;
+  if (!d) return [];
+  const idx = pathIndices();
+  const names = new Set(idx.map((i) => state.players[i] && state.players[i].name).filter(Boolean));
+  const single = state.viewMode === "single";
+  return (d.grenades || [])
+    .filter((g) => g.sec <= state.pathT + 0.001)
+    .filter((g) => (single ? names.has(g.thrower) : state.viewMode === "team" ? names.has(g.thrower) : true))
+    .map((g) => ({
+      ...g,
+      color: (() => {
+        const pl = state.players.find((q) => q.name === g.thrower);
+        return pl ? playerColor(pl) : "#9fb3c8";
+      })(),
+    }));
+}
+
+function drawArrow(ctx, x1, y1, x2, y2, color) {
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  const len = 9;
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(mx + Math.cos(ang) * len, my + Math.sin(ang) * len);
+  ctx.lineTo(mx + Math.cos(ang + 2.5) * len, my + Math.sin(ang + 2.5) * len);
+  ctx.lineTo(mx + Math.cos(ang - 2.5) * len, my + Math.sin(ang - 2.5) * len);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawTrailLayer(ctx, frames, idx, targets) {
+  const tset = new Set(targets);
+  state.players.forEach((pl, pi) => {
+    const color = playerColor(pl);
+    const focused = tset.has(pi);
+    const pts = [];
+    for (let i = 0; i <= idx; i++) {
+      const row = frames[i].rows.find((r) => r[0] === pi);
+      if (!row) continue;
+      if (!row[4]) break;
+      pts.push([row[1], row[2]]);
+    }
+    if (!focused) {
+      // keep only a faint current-position dot for the others
+      const row = frames[idx] && frames[idx].rows.find((r) => r[0] === pi);
+      if (row && row[4]) {
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = color;
+        ctx.beginPath(); ctx.arc(row[1], row[2], 5, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      return;
+    }
+    if (pts.length < 2) return;
+    // full historical path (semi transparent)
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.38;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    // last ~3 s highlighted
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 3.4;
+    const tail = pts.slice(Math.max(0, pts.length - 6));
+    ctx.beginPath();
+    tail.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // direction arrows every ~70px of path length
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const dx = pts[i][0] - pts[i - 1][0], dy = pts[i][1] - pts[i - 1][1];
+      const seg = Math.hypot(dx, dy);
+      acc += seg;
+      if (acc >= 70 && i > 1) { drawArrow(ctx, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], color); acc = 0; }
+    }
+
+    // death marker (red X) if this player died this round before/at current time
+    const death = (state.pathDetail.kills || []).find((k) => k.victimSteamid === pl.steamid);
+    const deadNow = death && death.sec <= state.pathT + 0.001;
+    if (deadNow && death.vpx) {
+      const [dx, dy] = death.vpx;
+      ctx.strokeStyle = "#ff6b5e"; ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(dx - 8, dy - 8); ctx.lineTo(dx + 8, dy + 8);
+      ctx.moveTo(dx + 8, dy - 8); ctx.lineTo(dx - 8, dy + 8); ctx.stroke();
+      return;
+    }
+    // current position
+    const cur = pts[pts.length - 1];
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(cur[0], cur[1], 7, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,.65)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cur[0], cur[1], 9.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.font = "700 10px Segoe UI"; ctx.textAlign = "center";
+    ctx.fillText(pl.name.slice(0, 4), cur[0], cur[1] + 3);
+  });
+}
+
+function drawNadeLayer(ctx, nades) {
+  const scale = nadeScale();
+  const R_SMOKE = 144 / scale;
+  const R_FIRE = 150 / scale;
+  nades.forEach((g) => {
+    if (!g.px) return;
+    const [x, y] = g.px;
+    if (g.type === "smoke") {
+      ctx.globalAlpha = 0.30;
+      ctx.fillStyle = g.color;
+      ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = g.color; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = g.color;
+      ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+    } else if (g.type === "fire") {
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = g.color;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, R_FIRE, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5);
+      ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = g.color;
+      ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = g.color;
+      ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = g.color; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      if (g.type === "flash") {
+        for (let k = 0; k < 4; k++) {
+          const a = (Math.PI / 2) * k + Math.PI / 4;
+          ctx.moveTo(x + Math.cos(a) * 9, y + Math.sin(a) * 9);
+          ctx.lineTo(x + Math.cos(a) * 15, y + Math.sin(a) * 15);
+        }
+      } else {
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI / 3) * k;
+          ctx.moveTo(x + Math.cos(a) * 9, y + Math.sin(a) * 9);
+          ctx.lineTo(x + Math.cos(a) * 15, y + Math.sin(a) * 15);
+        }
+      }
+      ctx.stroke();
+    }
+  });
+}
+
+function pathStats() {
+  const d = state.pathDetail;
+  if (!d) return { trails: 0, nades: 0 };
+  const targets = state.pathView === "nade" ? [] : pathIndices();
+  const nades = state.pathView === "trail" ? [] : visibleGrenades();
+  return { trails: targets.length, nades: nades.length, view: state.pathView, mode: state.viewMode };
+}
+
 function drawPath() {
   const cv = $("pathCanvas");
   const ctx = cv.getContext("2d");
@@ -787,74 +1080,33 @@ function drawPath() {
   if (!d || !d.frames?.length) return;
   const frames = d.frames;
   const cur = frameAt(frames, state.pathT);
-  state.currentFrameIndex = frames.indexOf(cur);
-
-  // trails up to now
-  const trailLen = 12;
   const idx = frames.indexOf(cur);
-  const window = frames.slice(Math.max(0, idx - trailLen), idx + 1);
-  state.players.forEach((p, pi) => {
-    ctx.strokeStyle = `${SIDE_COLOR[p.side]}66`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    let started = false;
-    window.forEach((f) => {
-      const row = f.rows.find((r) => r[0] === pi);
-      if (!row || !row[4]) { started = false; return; }
-      if (!started) { ctx.moveTo(row[1], row[2]); started = true; }
-      else ctx.lineTo(row[1], row[2]);
+  state.currentFrameIndex = idx;
+
+  if (state.pathView !== "nade") {
+    drawTrailLayer(ctx, frames, idx, pathIndices());
+  }
+  if (state.pathView !== "trail") {
+    drawNadeLayer(ctx, visibleGrenades());
+  }
+  if (state.pathView === "all") {
+    (d.kills || []).forEach((k) => {
+      const age = state.pathT - k.sec;
+      if (age < 0 || age > 1.2 || !k.apx || !k.vpx) return;
+      ctx.strokeStyle = `rgba(226,86,77,${1 - age / 1.2})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(k.apx[0], k.apx[1]); ctx.lineTo(k.vpx[0], k.vpx[1]); ctx.stroke();
     });
-    ctx.stroke();
-  });
-
-  // players now
-  cur.rows.forEach((row) => {
-    const p = state.players[row[0]];
-    if (!p) return;
-    const x = row[1], y = row[2];
-    if (row[4]) {
-      ctx.fillStyle = SIDE_COLOR[p.side] || "#999";
-      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "rgba(0,0,0,.6)";
-      ctx.font = "700 10px Segoe UI"; ctx.textAlign = "center";
-      ctx.fillText(p.name.slice(0, 3), x, y + 3);
-      if (row[3] < 100) {
-        ctx.strokeStyle = row[3] > 50 ? "#67e8a3" : row[3] > 25 ? "#f5c542" : "#e2564d";
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(x, y, 10, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * row[3]) / 100); ctx.stroke();
-      }
-    } else {
-      ctx.strokeStyle = "#e2564d"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5);
-      ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.stroke();
-    }
-  });
-
-  // grenades: markers when near current time
-  (d.grenades || []).forEach((g) => {
-    const near = Math.abs(g.sec - state.pathT) < 2.5;
-    const colors = { smoke: "#8fa3b8", fire: "#e07b39", flash: "#e8e2b0", he: "#c0504a" };
-    ctx.fillStyle = colors[g.type] || "#999";
-    ctx.globalAlpha = near ? 0.95 : 0.4;
-    ctx.beginPath(); ctx.arc(g.px[0], g.px[1], near ? 8 : 5, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
-  });
+  }
   (d.plants || []).forEach((pl) => {
     if (!pl.px) return;
     ctx.fillStyle = "#ffb020";
     ctx.fillRect(pl.px[0] - 9, pl.px[1] - 9, 18, 18);
   });
 
-  // recent kill lines
-  (d.kills || []).forEach((k) => {
-    const age = state.pathT - k.sec;
-    if (age < 0 || age > 1.2 || !k.apx || !k.vpx) return;
-    ctx.strokeStyle = `rgba(226,86,77,${1 - age / 1.2})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(k.apx[0], k.apx[1]); ctx.lineTo(k.vpx[0], k.vpx[1]); ctx.stroke();
-  });
-
-  $("pathHint").textContent = `第 ${d.round} 回合 · ${state.pathT.toFixed(1)}s / ${d.duration}s · ${d.kills.length} 次击杀`;
+  const st = pathStats();
+  $("pathHint").textContent = `第 ${d.round} 回合 · ${state.pathT.toFixed(1)}s / ${d.duration}s · ` +
+    `${st.trails} 条路线 · ${st.nades} 个道具`;
   const pin = $("coachPinned");
   if (pin) pin.textContent = `R${d.round} · ${state.pathT.toFixed(1)}s · 帧 ${state.currentFrameIndex}`;
   const scrub = $("pathScrub"), clockEl = $("pathClock");
@@ -864,8 +1116,52 @@ function drawPath() {
   }
   if (clockEl) clockEl.textContent = `${state.pathT.toFixed(1)}s`;
   updateDynamicStats();
+  renderViewBar();
   scheduleLive();
 }
+
+/* ---------------- grenade tooltip ---------------- */
+function radarFromEvent(ev) {
+  const cv = $("pathCanvas");
+  const r = cv.getBoundingClientRect();
+  const x = ((ev.clientX - r.left) / r.width) * RADAR;
+  const y = ((ev.clientY - r.top) / r.height) * RADAR;
+  return [x, y];
+}
+
+function nadeAt(ev) {
+  const [x, y] = radarFromEvent(ev);
+  const scale = nadeScale();
+  const nades = visibleGrenades();
+  let best = null, bestD = 1e9;
+  nades.forEach((g) => {
+    if (!g.px) return;
+    const d = Math.hypot(g.px[0] - x, g.px[1] - y);
+    const radius = g.type === "smoke" ? 144 / scale : g.type === "fire" ? 90 / scale : 16;
+    if (d <= radius + 6 && d < bestD) { best = g; bestD = d; }
+  });
+  return best;
+}
+
+(function bindPathTooltip() {
+  const cv = $("pathCanvas"), tip = $("pathTooltip");
+  if (!cv || !tip) return;
+  cv.addEventListener("mousemove", (ev) => {
+    if (state.tab !== "path" || state.pathView === "trail") { tip.hidden = true; return; }
+    const g = nadeAt(ev);
+    if (!g) { tip.hidden = true; return; }
+    const mm = Math.floor(g.sec / 60), ss = String(Math.floor(g.sec % 60)).padStart(2, "0");
+    const zh = { smoke: "烟雾弹", fire: "燃烧弹", flash: "闪光弹", he: "手雷" }[g.type] || "道具";
+    tip.innerHTML = `<span class="who" style="color:${g.color}">${g.thrower || "?"}</span> ` +
+      `在 0${mm}:${ss} 丢了${zh}`;
+    const host = cv.parentElement.getBoundingClientRect();
+    tip.hidden = false;
+    tip.style.left = `${ev.clientX - host.left + 14}px`;
+    tip.style.top = `${ev.clientY - host.top + 10}px`;
+  });
+  cv.addEventListener("mouseleave", () => { tip.hidden = true; });
+})();
+
 
 /* ------------------------------------------------------------------ live coach */
 function liveSnapshot() {
@@ -907,6 +1203,40 @@ function _buyLabel(b) {
 
 function buildLive(s, tone) {
   const roast = tone === "roast";
+  const round = state.currentRound || state.pathRound || 1;
+  const dyn = computeDynamic(round, state.pathT || 0);
+  const sideAgg = (side) => {
+    let k = 0, alive = 0;
+    state.players.filter((p) => p.side === side).forEach((p) => {
+      const r = dyn.get(p.steamid);
+      if (r) { k += r.k; alive += r.dead ? 0 : 1; }
+    });
+    return { k, alive };
+  };
+  if (state.viewMode === "compare") {
+    const T = sideAgg("T"), C = sideAgg("CT");
+    const lead = T.alive === C.alive ? "人数持平" : (T.alive > C.alive ? "T 方人数占优" : "CT 方人数占优");
+    return roast
+      ? `T ${T.k} 杀 vs CT ${C.k} 杀，${lead}，谁先送谁背锅。`
+      : `对比：T 击杀 ${T.k} vs CT ${C.k}，存活 ${T.alive} vs ${C.alive}，${lead}。`;
+  }
+  if (state.viewMode === "team") {
+    const b = sideAgg(state.teamSide);
+    const nades = (state.pathDetail?.grenades || []).filter((g) => g.sec <= state.pathT).length;
+    return roast
+      ? `${state.teamSide} 方 ${b.k} 杀、剩 ${b.alive} 人，道具 ${nades} 颗，别浪费了。`
+      : `${state.teamSide} 方本回合：击杀 ${b.k}、存活 ${b.alive}、已交道具 ${nades} 颗。`;
+  }
+  if (state.viewMode === "single") {
+    const me = state.bySteam.get(state.focusId);
+    const r = me ? dyn.get(me.steamid) : null;
+    if (me && r) {
+      const tag = r.dead ? "已阵亡" : `存活 · ${r.k}/${r.d}`;
+      const base = roast ? `${me.name} ${tag}，ADR ${r.adr.toFixed(0)}，就这？` : `${me.name}：${tag}，当前 ADR ${r.adr.toFixed(1)}。`;
+      // keep the richer situational copy for single mode by falling through when no special case
+      state._liveSinglePrefix = base;
+    }
+  }
   const T = s.alive.T, CT = s.alive.CT;
   const eqT = s.econ.T?.equipment ?? 0, eqCT = s.econ.CT?.equipment ?? 0;
   const sec = Math.round(s.t);
@@ -1545,6 +1875,8 @@ window.RL = {
   runAI,
   loadRoundDetail,
   setTone,
+  pathStats,
+  renderAll,
   renderLive,
   liveSnapshot,
   liveText: () => $("liveText")?.textContent || "",

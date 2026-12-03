@@ -33,6 +33,18 @@
   <!-- ============================ center: charts 70% | coach 30% -->
   <section class="stage">
     <div class="charts">
+      <div class="viewbar" id="viewBar">
+        <div class="seg" id="viewSeg">
+          <button data-view="single" class="active">单人视角</button>
+          <button data-view="team">团队视角</button>
+          <button data-view="compare">两队对比</button>
+        </div>
+        <div class="seg" id="teamSeg" hidden>
+          <button data-team="T" class="active">T</button>
+          <button data-team="CT">CT</button>
+        </div>
+        <span class="viewbar-text" id="viewBarText">—</span>
+      </div>
       <nav class="tabs" id="tabs">
         <button data-tab="heatmap" class="active">热力图</button>
         <button data-tab="economy">经济账本</button>
@@ -48,12 +60,6 @@
             <button data-mode="fight">交火点</button>
             <button data-mode="death">死亡点</button>
           </div>
-          <label class="inline">队伍
-            <select id="heatSide"><option value="all">全部</option><option value="T">T</option><option value="CT">CT</option></select>
-          </label>
-          <label class="inline">选手
-            <select id="heatPlayer"><option value="all">全部</option></select>
-          </label>
           <span class="hint" id="heatHint"></span>
         </div>
         <div class="canvas-stage"><canvas id="heatCanvas" width="1024" height="1024"></canvas></div>
@@ -106,6 +112,11 @@
       <div class="panel" data-panel="path" hidden>
         <div class="panel-bar">
           <label class="inline">回合 <select id="pathRound"></select></label>
+          <div class="seg" id="pathViewSeg">
+            <button data-pv="trail" class="active">走位轨迹</button>
+            <button data-pv="nade">道具落点</button>
+            <button data-pv="all">全部显示</button>
+          </div>
           <button class="primary small" id="pathPlay">播放</button>
           <label class="inline">速度
             <select id="pathSpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
@@ -114,7 +125,16 @@
           <span id="pathClock" class="hint clock-sm">0.0s</span>
           <span class="hint" id="pathHint">按回合载入 2 Hz 轨迹</span>
         </div>
-        <div class="canvas-stage"><canvas id="pathCanvas" width="1024" height="1024"></canvas></div>
+        <div class="canvas-stage path-stage">
+          <canvas id="pathCanvas" width="1024" height="1024"></canvas>
+          <div id="pathTooltip" class="path-tooltip" hidden></div>
+          <div id="nadeLegend" class="nade-legend" hidden>
+            <i class="lg-smoke"></i>烟（覆盖范围）
+            <i class="lg-fire"></i>火
+            <i class="lg-dot"></i>闪 / 雷
+            <span id="nadeLegendPlayers"></span>
+          </div>
+        </div>
         <div class="grenade-list" id="grenadeList"></div>
       </div>
     </div>

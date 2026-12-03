@@ -517,6 +517,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
         "runId": run_dir.name, "map": game_map, "mode": mode, "myId": my_id,
         "awpy": "2.0.1", "tickRate": rate,
         "radar": ({"image": meta["image"], "size": meta.get("size", 1024),
+                   "scale": meta.get("scale"),
                    "landmarks": meta.get("landmarks", {})} if meta else None),
         "teams": {"T": {"name": "Terrorists", "score": score["T"]},
                   "CT": {"name": "Counter-Terrorists", "score": score["CT"]}},

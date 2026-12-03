@@ -376,3 +376,51 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 .pcard.dead .avatar { box-shadow: 0 0 0 1px rgba(255,107,94,.5) inset; }
 @keyframes numpop { 0% { transform: scale(1.45); color: var(--accent); } 100% { transform: scale(1); } }
 .pop { display: inline-block; animation: numpop .28s ease-out; }
+
+/* ---------- global view switch ---------- */
+.viewbar {
+  display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+  border-bottom: 1px solid var(--line); background: #0a1118;
+}
+.viewbar .seg button { padding: 3px 11px; font-size: 11.5px; }
+.viewbar-text { font-size: 12px; color: #cfd9e7; font-variant-numeric: tabular-nums; }
+.viewbar-text b { color: var(--text); }
+.viewbar-text .t { color: var(--t); }
+.viewbar-text .ct { color: var(--ct); }
+
+/* ---------- per-side aggregate header ---------- */
+.team-stat {
+  display: flex; align-items: baseline; gap: 8px; padding: 6px 9px; margin-bottom: 2px;
+  border: 1px solid var(--line); border-radius: 8px; background: #0a1118;
+  font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.team-stat b { font-size: 14px; color: var(--text); }
+.team-stat .side-tag { font-weight: 700; }
+.team-stat.t .side-tag { color: var(--t); }
+.team-stat.ct .side-tag { color: var(--ct); }
+
+/* ---------- player colour ring on cards ---------- */
+.pcard { position: relative; }
+.pcard .avatar { box-shadow: 0 0 0 2px var(--pcolor, transparent) inset; }
+.pcard.selected { border-color: var(--pcolor, var(--line2)); box-shadow: 0 0 0 1px var(--pcolor, transparent) inset; }
+.pcard { cursor: pointer; }
+
+/* ---------- path sub-view + tooltip ---------- */
+.path-stage { position: relative; }
+.path-tooltip {
+  position: absolute; z-index: 20; pointer-events: none;
+  background: rgba(8,13,19,.95); border: 1px solid var(--line2); border-radius: 7px;
+  padding: 5px 9px; font-size: 11.5px; color: #dfe8f4; white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0,0,0,.45);
+}
+.path-tooltip .who { font-weight: 700; }
+.nade-legend {
+  position: absolute; left: 10px; bottom: 10px; display: flex; align-items: center; gap: 10px;
+  background: rgba(8,13,19,.82); border: 1px solid var(--line); border-radius: 8px;
+  padding: 5px 9px; font-size: 11px; color: var(--muted);
+}
+.nade-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; }
+.nade-legend .lg-smoke { border-radius: 50%; border: 2px solid #9fb3c8; background: rgba(159,179,200,.25); }
+.nade-legend .lg-fire { background: linear-gradient(135deg,#e07b39 50%, transparent 50%); }
+.nade-legend .lg-dot { border-radius: 50%; background: #e8e2b0; }
+.nade-legend span { color: #cfd9e7; }
