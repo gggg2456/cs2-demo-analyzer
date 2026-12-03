@@ -169,10 +169,12 @@ function renderPlayerCards() {
       av.className = "avatar";
       const who = document.createElement("div");
       who.className = "who";
-      who.innerHTML = `<b>${p.name || "?"}</b><span class="muted">ADR ${p.adr ?? 0} · KAST ${p.kast ?? 0}%</span>`;
+      who.innerHTML = `<b>${p.name || "?"}</b>` +
+        `<span class="muted">ADR <i class="js-adr">0.0</i> · KAST <i class="js-kast">0</i>%</span>`;
       const kd = document.createElement("div");
       kd.className = "kd";
-      kd.innerHTML = `<b>${p.kills ?? 0}</b> / ${p.deaths ?? 0}<span>K / D</span>`;
+      kd.innerHTML = `<b class="js-k">0</b> / <i class="js-d">0</i><span>K / D</span>` +
+        `<em class="js-dead" hidden>阵亡</em>`;
       card.append(av, who, kd);
       host.appendChild(card);
       mountAvatar(av, p);
@@ -180,6 +182,85 @@ function renderPlayerCards() {
   };
   mk($("sideT"), "T");
   mk($("sideCT"), "CT");
+  updateDynamicStats(true);
+}
+
+
+/* ------------------------------------------------------------------ dynamic panel stats */
+function computeDynamic(round, t) {
+  const kills = state.replay.kills || [];
+  const dmgEvents = state.replay.damageEvents || [];
+  const roundsElapsed = Math.max(1, (round - 1) + (t > 0.05 ? 1 : 0));
+  const out = new Map();
+  const blank = () => ({ k: 0, d: 0, dmg: 0, dead: false });
+  state.players.forEach((p) => out.set(p.steamid, blank()));
+
+  kills.forEach((k) => {
+    const done = k.round < round || (k.round === round && k.sec <= t + 0.001);
+    if (!done) return;
+    const a = out.get(k.attackerSteamid);
+    if (a) a.k += 1;
+    const v = out.get(k.victimSteamid);
+    if (v) {
+      v.d += 1;
+      if (k.round === round && k.sec <= t + 0.001) v.dead = true;
+    }
+  });
+  dmgEvents.forEach((e) => {
+    const done = e.r < round || (e.r === round && e.s <= t + 0.001);
+    if (!done) return;
+    const row = out.get(e.p);
+    if (row) row.dmg += e.d || 0;
+  });
+  out.forEach((row) => { row.adr = row.dmg / roundsElapsed; });
+  if (!dmgEvents.length) {
+    // old cached runs have no per-event damage: fall back to the match total ADR
+    state.players.forEach((p) => {
+      const row = out.get(p.steamid);
+      if (row) row.adr = p.adr ?? 0;
+    });
+  }
+  return out;
+}
+
+let _dynLast = 0;
+function updateDynamicStats(force = false) {
+  if (!state.replay || !state.players.length) return;
+  const now = performance.now();
+  if (!force && now - _dynLast < 90) return;
+  _dynLast = now;
+  const round = state.currentRound || state.pathRound || 1;
+  const t = state.pathT || 0;
+  const dyn = computeDynamic(round, t);
+  document.querySelectorAll(".pcard").forEach((card) => {
+    const row = dyn.get(card.dataset.steamid);
+    if (!row) return;
+    const setNum = (sel, val, digits = 0) => {
+      const el = card.querySelector(sel);
+      if (!el) return;
+      const text = digits ? Number(val).toFixed(digits) : String(val);
+      if (el.textContent !== text) {
+        el.textContent = text;
+        el.classList.remove("pop");
+        void el.offsetWidth;
+        el.classList.add("pop");
+      }
+    };
+    setNum(".js-k", row.k);
+    setNum(".js-d", row.d);
+    setNum(".js-adr", row.adr, 1);
+    const kastEl = card.querySelector(".js-kast");
+    if (kastEl && kastEl.textContent === "0") {
+      const p = state.bySteam.get(card.dataset.steamid);
+      if (p) kastEl.textContent = String(Math.round(p.kast ?? 0));
+    }
+    // 只在本回合尚未结束时把阵亡者置灰（回合一结束全员阵亡，不该全灰）
+    const dur = state.pathDetail?.duration || 0;
+    const midRound = (state.pathT || 0) < dur - 0.6;
+    card.classList.toggle("dead", !!row.dead && midRound);
+    const deadEl = card.querySelector(".js-dead");
+    if (deadEl) deadEl.hidden = !row.dead;
+  });
 }
 
 /* ------------------------------------------------------------------ tabs */
@@ -782,6 +863,7 @@ function drawPath() {
     if (!scrub.dataset.dragging) scrub.value = String(state.pathT);
   }
   if (clockEl) clockEl.textContent = `${state.pathT.toFixed(1)}s`;
+  updateDynamicStats();
   scheduleLive();
 }
 

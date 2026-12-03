@@ -364,3 +364,15 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
   .pcard { grid-template-columns: 40px 1fr auto; }
   .avatar { width: 40px; height: 40px; font-size: 14px; }
 }
+
+/* dynamic stats numbers */
+.pcard .js-k, .pcard .js-d, .pcard .js-adr, .pcard .js-kast { font-style: normal; }
+.pcard .js-d { color: var(--muted); }
+.pcard .js-dead {
+  font-size: 9px; font-style: normal; color: var(--danger);
+  border: 1px solid rgba(255,107,94,.45); border-radius: 3px; padding: 0 3px; margin-left: 2px;
+}
+.pcard.dead { opacity: .45; filter: grayscale(.7); }
+.pcard.dead .avatar { box-shadow: 0 0 0 1px rgba(255,107,94,.5) inset; }
+@keyframes numpop { 0% { transform: scale(1.45); color: var(--accent); } 100% { transform: scale(1); } }
+.pop { display: inline-block; animation: numpop .28s ease-out; }

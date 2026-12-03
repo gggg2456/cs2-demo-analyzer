@@ -338,6 +338,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
 
     # ---------------------------------------------------------------- damage
     dmg_round, dmg_player = {}, {}
+    damage_events = []
     for h in hurts:
         rd = round_of(int(h["tick"]))
         side = _side(h.get("attacker_team_num"))
@@ -348,6 +349,12 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
         sid = str(h.get("attacker_steamid") or "")
         if sid in index_of:
             dmg_player[sid] = dmg_player.get(sid, 0.0) + val
+            damage_events.append({
+                "r": rd["num"],
+                "s": round((int(h["tick"]) - rd["start_tick"]) / rate, 1),
+                "p": sid,
+                "d": int(val),
+            })
 
     # ---------------------------------------------------------------- economy
     say("计算经济", 60)
@@ -517,6 +524,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
         "rounds": [{"num": rd["num"], "winner": rd["winner"], "reason": rd["reason"],
                     "duration": rd["duration"], **economy.get(rd["num"], {})} for rd in rounds],
         "kills": kills,
+        "damageEvents": damage_events,
         "positions": positions,
         "grenades": grenades,
         "plants": plants,
