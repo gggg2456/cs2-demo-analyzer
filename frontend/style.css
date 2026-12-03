@@ -205,10 +205,11 @@ h1, h2, h3, h4 { margin: 0; }
 
 .stage {
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 30%, 420px);
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0; background: var(--panel); border: 1px solid var(--line);
   border-radius: 12px; overflow: hidden;
 }
-.charts { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.charts { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 .coach {
   display: flex; flex-direction: column; min-height: 0;
   border-left: 1px solid var(--line2); background: linear-gradient(180deg, #0b131c, #080e14);
@@ -283,7 +284,7 @@ h1, h2, h3, h4 { margin: 0; }
 .tabs button:hover { color: var(--text); background: var(--panel2); }
 .tabs button.active { color: var(--text); background: var(--panel2); border-color: var(--line2); }
 .tabs button.ai-tab { margin-left: auto; color: var(--accent); border-color: rgba(55,229,164,.35); }
-.panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
 .panel[hidden] { display: none; }
 .panel-bar {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -329,7 +330,11 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 .matrix-detail h4 { font-size: 12px; margin-bottom: 6px; }
 .matrix-detail li { margin: 3px 0; color: #c6d2e2; }
 
-.grenade-list { border-top: 1px solid var(--line); max-height: 26%; overflow: auto; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+.panel[data-panel="path"] { overflow: hidden; }
+.panel[data-panel="path"] .canvas-stage { min-height: 0; overflow: hidden; }
+.path-stage { display: flex; align-items: center; justify-content: center; flex: 1 1 0; min-height: 0; }
+.path-stage canvas { height: 100%; width: auto; max-width: 100%; min-height: 0; }
+.grenade-list { border-top: 1px solid var(--line); flex: 0 0 auto; max-height: min(30%, 210px); overflow-y: auto; overflow-x: hidden; padding: 8px 12px 12px; display: flex; flex-wrap: wrap; gap: 6px; scrollbar-width: thin; }
 .grenade-list .chip {
   font-size: 11px; padding: 3px 9px; border-radius: 20px; border: 1px solid var(--line2);
   background: #0d1720; cursor: pointer; color: #c6d2e2;
@@ -424,3 +429,11 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 .nade-legend .lg-fire { background: linear-gradient(135deg,#e07b39 50%, transparent 50%); }
 .nade-legend .lg-dot { border-radius: 50%; background: #e8e2b0; }
 .nade-legend span { color: #cfd9e7; }
+
+/* chip active + card highlight on grenade jump */
+.grenade-list .chip.active { border-color: var(--accent); color: #eafff6; background: #12241d; }
+.pcard.flash { animation: cardflash 1.6s ease-out 2; border-color: var(--pcolor, var(--accent)) !important; }
+@keyframes cardflash {
+  0% { box-shadow: 0 0 0 2px var(--pcolor, var(--accent)); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}

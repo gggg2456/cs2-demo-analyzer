@@ -870,7 +870,28 @@ function renderGrenades() {
     const chip = document.createElement("span");
     chip.className = `chip ${g.type}`;
     chip.textContent = `${g.sec.toFixed(0)}s ${g.thrower || "?"} · ${{ smoke: "烟", fire: "火", flash: "闪", he: "雷" }[g.type] || g.type}`;
-    chip.onclick = () => { state.pathT = Math.max(0, g.sec - 1.5); state.pathPlaying = false; $("pathPlay").textContent = "播放"; drawPath(); };
+    chip.onclick = () => {
+      // jump exactly to the detonation moment, pause, and flash the thrower's card
+      state.pathT = Math.max(0, Math.min(g.sec, state.pathDetail?.duration || g.sec));
+      state.pathPlaying = false;
+      $("pathPlay").textContent = "播放";
+      if (state.pathView === "trail") {
+        state.pathView = "nade";
+        syncViewUI();
+      }
+      host.querySelectorAll(".chip.active").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      const card = [...document.querySelectorAll(".pcard")].find(
+        (c) => c.querySelector(".who b")?.textContent === g.thrower);
+      if (card) {
+        card.classList.remove("flash");
+        void card.offsetWidth;
+        card.classList.add("flash");
+        card.scrollIntoView({ block: "nearest" });
+        setTimeout(() => card.classList.remove("flash"), 3400);
+      }
+      drawPath();
+    };
     host.appendChild(chip);
   });
 }
@@ -1014,8 +1035,9 @@ function drawNadeLayer(ctx, nades) {
   const scale = nadeScale();
   const R_SMOKE = 144 / scale;
   const R_FIRE = 150 / scale;
+  // only the DETONATION point is drawn: no throw origin, no flight line
   nades.forEach((g) => {
-    if (!g.px) return;
+    if (!g.px || !Array.isArray(g.px)) return;
     const [x, y] = g.px;
     if (g.type === "smoke") {
       ctx.globalAlpha = 0.30;
