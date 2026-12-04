@@ -405,7 +405,12 @@ def job_state(run_id):
 def replay_get(run_id):
     p = replay_path(run_id)
     if p.exists() and not cache_is_current(run_id):
-        return jsonify({"error": "旧版本解析缓存，请重新上传同名 demo 以重建（需要帧级的金钱/武器数据）"}), 409
+        # old cache has no per-frame money/weapon: rebuild it from the stored demo
+        src = UPLOADS / f"{run_id}.dem"
+        if not src.exists():
+            return jsonify({"error": "旧缓存且原始 demo 已删除，请重新上传"}), 409
+        start_parse(run_id, src, "pro", "")
+        return jsonify({"pending": True, "runId": run_id}), 202
     if not p.exists():
         return jsonify({"error": "还没有解析结果"}), 404
     raw = json.loads(p.read_text(encoding="utf-8"))

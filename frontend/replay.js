@@ -308,13 +308,14 @@ function renderPlayerCards() {
         </div>
         <div class="pc-bot">
           <span class="pc-hp js-hp">100</span>
-          <span class="pc-armor" title="护甲">
+          <span class="pc-armor" title="护甲 / 头盔">
             <svg class="shield" viewBox="0 0 12 14"><path d="M6 .8 11 2.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V2.6z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
             <i class="js-armor">0</i>
+            <b class="js-helmet" hidden>+H</b>
           </span>
           <span class="pc-weapon">
             <img class="gun-img js-gun-img" alt="" hidden>
-            <svg class="gun js-weapon" viewBox="0 0 64 22">${weaponSvgInner(p.weapon || "")}</svg>
+            <b class="gun-fallback js-gun-fb" hidden></b>
           </span>
           <span class="pc-deadmark">✕</span>
         </div>`;
@@ -411,24 +412,35 @@ function updateDynamicStats(force = false) {
       if (armEl) armEl.textContent = String(fr.armor || 0);
       const moneyEl = card.querySelector(".js-money");
       if (moneyEl) moneyEl.textContent = "$" + (fr.money || 0);
-      const gunEl = card.querySelector(".js-weapon");
       const imgEl = card.querySelector(".js-gun-img");
+      const fbEl = card.querySelector(".js-gun-fb");
       const wname = (state.replay.weaponTable || [])[(fr.weaponIdx || 1) - 1] || "";
-      if (gunEl && gunEl.dataset.w !== wname) {
-        gunEl.dataset.w = wname;
-        gunEl.innerHTML = weaponSvgInner(wname);
+      if (imgEl && imgEl.dataset.w !== wname) {
+        imgEl.dataset.w = wname;
         const slug = WEAPON_ICON[wname];
-        if (imgEl && slug) {
-          imgEl.onerror = () => { imgEl.hidden = true; gunEl.style.display = ""; };
-          imgEl.onload = () => { imgEl.hidden = false; gunEl.style.display = "none"; };
-          imgEl.src = `/assets/weapons/${slug}.png`;
+        const shortName = (wname || "?").replace(/^weapon_/, "").slice(0, 6).toUpperCase();
+        if (slug) {
+          imgEl.onerror = () => {
+            imgEl.hidden = true;
+            if (fbEl) { fbEl.textContent = shortName; fbEl.hidden = false; }
+          };
+          imgEl.onload = () => {
+            imgEl.hidden = false;
+            if (fbEl) fbEl.hidden = true;
+          };
           imgEl.alt = wname;
-        } else if (imgEl) {
+          imgEl.hidden = false;   // never stay invisible while loading
+          if (fbEl) fbEl.hidden = true;
+          imgEl.src = `/assets/weapons/${slug}.png`;
+        } else {
           imgEl.hidden = true;
           imgEl.removeAttribute("src");
-          gunEl.style.display = "";
+          if (fbEl) { fbEl.textContent = shortName; fbEl.hidden = false; }
         }
       }
+      // helmet dot next to armor (bit 5 of the inventory mask)
+      const helmetEl = card.querySelector(".js-helmet");
+      if (helmetEl) helmetEl.hidden = !((fr.nades || 0) & 32);
       card.querySelectorAll(".pc-nades .nd").forEach((dot) => {
         const bit = +dot.dataset.n;
         dot.classList.toggle("spent", !((fr.nades || 0) & bit));
@@ -476,6 +488,7 @@ $("tabs").addEventListener("click", (e) => {
     // never reload / reset here: only redraw the frame the user was already on
     if (state.pathDetail && state.pathDetail.round === state.pathRound) {
       drawPath();
+      updateDynamicStats(true);
       requestAnimationFrame(drawPath);
     } else {
       loadRoundDetail(state.pathRound);
@@ -984,6 +997,7 @@ function initPath() {
       $("pathPlay").textContent = "播放";
       state.pathT = Math.max(0, Math.min(+scrub.value, state.pathDetail?.duration || +scrub.value));
       drawPath();
+      updateDynamicStats(true);
       scheduleLive();
     };
     scrub.onpointerdown = () => { scrub.dataset.dragging = "1"; };
@@ -1459,9 +1473,37 @@ function drawPath() {
   }
   if (clockEl) clockEl.textContent = `${state.pathT.toFixed(1)}s`;
   updateDynamicStats();
+  renderDebugBar();
   renderViewBar();
   renderGrenades();
   scheduleLive();
+}
+
+
+/* ---------------- debug overlay: proves cards follow the timeline ---------------- */
+function renderDebugBar() {
+  const on = new URLSearchParams(location.search).get("debug") === "1" ||
+             localStorage.getItem("rlDebug") === "1";
+  if (!on) return;
+  let el = $("rlDebug");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "rlDebug";
+    el.className = "rl-debug";
+    document.body.appendChild(el);
+  }
+  const round = state.currentRound || state.pathRound || 1;
+  const rows = state.players.map((p) => {
+    const fr = currentRow(p.steamid);
+    if (!fr) return `${p.name}: NO FRAME`;
+    const w = (state.replay.weaponTable || [])[(fr.weaponIdx || 1) - 1] || "?";
+    return `${p.name} $${fr.money} armor=${fr.armor} hp=${fr.hp} ${w}`;
+  });
+  el.innerHTML = `<b>R${round} · t=${(state.pathT || 0).toFixed(1)}s</b><br>` +
+    rows.map((r) => `<span>${r}</span>`).join("<br>");
+  if (localStorage.getItem("rlDebugLog") === "1") {
+    console.log("[RL frame]", round, (state.pathT || 0).toFixed(1), rows[0]);
+  }
 }
 
 /* ---------------- grenade tooltip ---------------- */

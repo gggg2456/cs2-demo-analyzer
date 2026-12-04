@@ -114,6 +114,8 @@ def _nade_mask(inventory):
     mask = 0
     for item in inventory or []:
         mask |= NADE_BITS.get(item, 0)
+        if item == "Kevlar + Helmet":
+            mask |= 32  # bit 5 = helmet
     return mask
 
 
