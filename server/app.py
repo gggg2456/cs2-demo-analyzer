@@ -60,8 +60,24 @@ def set_job(run_id, **kw):
         return cur
 
 
+FRAME_SCHEMA_MIN = 2
+
+
 def replay_path(run_id):
     return RUNS / run_id / "replay.json"
+
+
+def cache_is_current(run_id):
+    """Old runs (without per-frame armor/money/weapon) must be rebuilt, otherwise the
+    HUD freezes at $0 with bogus weapons."""
+    p = replay_path(run_id)
+    if not p.exists():
+        return False
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return int(raw.get("frameSchema") or 0) >= FRAME_SCHEMA_MIN
 
 
 def load_players_meta():
@@ -193,7 +209,7 @@ def upload():
         tmp.replace(target)
 
     run_id = sha
-    if replay_path(run_id).exists():
+    if cache_is_current(run_id):
         raw = json.loads(replay_path(run_id).read_text(encoding="utf-8"))
         set_job(run_id, status="done", stage="已解析过（复用缓存）", progress=100,
                 map=raw.get("map"), rounds=raw.get("meta", {}).get("roundCount"))
@@ -388,6 +404,8 @@ def job_state(run_id):
 @app.get("/api/replay/<run_id>")
 def replay_get(run_id):
     p = replay_path(run_id)
+    if p.exists() and not cache_is_current(run_id):
+        return jsonify({"error": "旧版本解析缓存，请重新上传同名 demo 以重建（需要帧级的金钱/武器数据）"}), 409
     if not p.exists():
         return jsonify({"error": "还没有解析结果"}), 404
     raw = json.loads(p.read_text(encoding="utf-8"))

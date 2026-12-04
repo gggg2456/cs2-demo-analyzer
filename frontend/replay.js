@@ -176,29 +176,79 @@ function renderHeader() {
 }
 
 
-/* ---------------- broadcast-style player card helpers ---------------- */
+
+/* ---------------- per-weapon white silhouettes (64x24 viewBox) ---------------- */
 const WEAPON_SHAPES = {
-  awp: "M2 8h20l3-2h9l2-3h4v6h6l10 1v3H42l-3 2H28l-2 2H16l-2-2H2z",
-  ak: "M2 7h18l4-3h10l1 3h8l3 2v3h-9l-2 3-8 6h-6l4-7H14l-3 2H2z",
-  m4: "M2 8h16l2-3h12l1 3h6l2 2v3H32l-2 2H20l-4 2H9l2-4H2z",
-  smg: "M2 8h14l2-2h8l1 2h5l2 2v2H24l-3 2h-6l-2 2H4z",
-  pistol: "M6 6h14l2 3v2h-4l-2 4-3 5h-5l2-7H6z",
-  knife: "M4 10h12l6-4 3 2-6 6 3 3-2 2-5-4H4z",
-  grenade: "M8 7h8v3h3v6a4 4 0 0 1-4 4h-6a4 4 0 0 1-4-4V10h3z",
-  default: "M2 8h20l4-3h8l1 3h5l2 2v2H30l-2 2H18l-3 3H9l3-6H2z",
+  ak47:    "M1 11h7l2-2h9l1-3h3l1 3h4l1-2h6v2h3l6 1v3h-7l-2 2h-7l-3 3-2 5h-5l2-6h-3l-3 3H9l2-5H4l-3 2z",
+  m4a4:    "M1 11h6l2-2h10l1-3h4l1 3h5l1-1h3v2h5l3 1v3h-9l-2 2h-6l-2 4H17l2-5h-4l-3 3H6l1-4H1z",
+  m4a1s:   "M1 11h5l2-2h9l1-3h4l1 3h4l1-1h2v2h4l3 1v3h-6l-2 1h-3l-1-3h-2l-1 4h-3l-4 3H8l2-5H4l-3 2z",
+  galil:   "M1 12h5l3-3h9l1-3h3l1 3h4l2-1h4v2h4l5 1v3h-8l-2 2h-6l-3 4-1 4h-4l1-6h-3l-3 3H8l2-4H3z",
+  famas:   "M2 11h6l2-3h9l1-3h4l1 3h5l1 2h4l3 1v3h-8l-2 2h-7l-2 4H14l1-6h-3l-2 3H5z",
+  awp:     "M1 12h5l2-2h7l1-3h4l1 3h4l2-4h3v3h5l2-3h4l1 3h9l2 2v3h-8l-2 2h-5l-3 3-2 4h-4l1-6h-4l-3 3H9l2-5H4z",
+  ssg08:   "M1 12h5l2-2h8l1-3h3l1 3h4l2-3h3v2h4l2-2h3l1 2h8l2 2v2h-8l-2 2h-5l-3 3-2 4h-4l1-6h-3l-3 3H9l2-5H4z",
+  mac10:   "M4 10h10l2-3h6l1 3h5l2 2v3h-9l-2 2h-6l-2 4-2 4h-4l2-7H5z",
+  mp9:     "M4 11h9l2-3h6l1 3h5l2 2v3h-9l-2 2h-5l-2 5h-4l2-7H6z",
+  ump45:   "M3 11h9l2-2h7l1 3h5l2 2v3h-9l-2 2h-6l-2 5h-4l2-7H5z",
+  glock:   "M8 9h16l3 3v3h-6l-2 5-4 3h-5l2-8H8z",
+  usps:    "M6 9h14l2 3h9v4h-9l-1 2h-5l-2 5H9l2-8H6z",
+  deagle:  "M7 8h16l3 3v4h-6l-2 6-4 2h-5l2-9H7z",
+  tec9:    "M6 10h18l2-2h6v3h-3l-1 3h-4l-2 6-3 3h-4l2-9H6z",
+  p2000:   "M8 9h15l3 3v3h-6l-2 6H9l2-8H8z",
+  p250:    "M8 9h15l3 3v3h-6l-2 6H9l2-8H8z",
+  fiveseven: "M7 9h16l3 3v3h-6l-2 6H9l2-8H7z",
+  dual:    "M4 10h10l2 2h2l2-2h10l2 2v3h-5l-2 5H15l-1-5h-2l-2 5H6l2-5H4z",
+  revolver:"M7 9h15l3 3v3h-5l-2 4-4 3H9l2-7H7z",
+  knifec:  "M3 12h14l8-6 4 3-8 7 4 3-2 2-6-4H3z",
+  knife_t: "M3 12h14l8-6 4 3-8 7 4 3-2 2-6-4H3z",
+  grenade: "M26 6h10v5h5v9a7 7 0 0 1-7 7H23a7 7 0 0 1-7-7v-9h5z",
+  c4:      "M20 8h20v14H20zM24 4h12v4H24z",
+  default: "M1 11h7l2-2h10l1-3h4l1 3h5l1-1h3v2h5l3 1v3h-9l-2 2h-7l-2 4H18l2-5h-4l-3 3H7l1-4H1z",
+};
+
+/* specific weapon -> silhouette key (names as emitted by parse_full) */
+const WEAPON_MAP = {
+  "ak-47": "ak47",
+  "m4a4": "m4a4", "m4a1": "m4a4", "m4a1-s": "m4a1s",
+  "galil ar": "galil", "galil": "galil",
+  "famas": "famas",
+  "awp": "awp", "ssg 08": "ssg08", "sg 553": "ak47", "aug": "m4a4",
+  "g3sg1": "awp", "scar-20": "awp",
+  "mac-10": "mac10", "mp9": "mp9", "mp7": "mp9", "mp5-sd": "mp9", "ump-45": "ump45",
+  "p90": "ump45", "pp-bizon": "mac10",
+  "glock-18": "glock", "usp-s": "usps", "p2000": "p2000", "p250": "p250",
+  "five-seveN": "fiveseven", "tec-9": "tec9", "desert eagle": "deagle",
+  "dual berettas": "dual", "r8 revolver": "revolver", "cz75-auto": "p250",
+  "knife": "knifec", "knife_t": "knife_t", "c4 explosive": "c4", "c4": "c4",
+  "m249": "m4a4", "negev": "m4a4",
+  "nova": "galil", "xm1014": "galil", "mag-7": "galil", "sawed-off": "galil",
+};
+
+/* display name -> local icon slug (assets/weapons/<slug>.png) */
+const WEAPON_ICON = {
+  "AK-47": "ak47", "M4A4": "m4a4", "M4A1-S": "m4a1_s", "Galil AR": "galil", "FAMAS": "famas",
+  "AWP": "awp", "SSG 08": "ssg08", "AUG": "aug", "SG 553": "sg553", "G3SG1": "g3sg1", "SCAR-20": "scar20",
+  "MAC-10": "mac10", "MP9": "mp9", "MP7": "mp7", "MP5-SD": "mp5sd", "UMP-45": "ump45", "P90": "p90",
+  "PP-Bizon": "bizon",
+  "Glock-18": "glock", "USP-S": "usp_s", "P2000": "p2000", "P250": "p250", "Five-SeveN": "fiveseven",
+  "Tec-9": "tec9", "Desert Eagle": "deagle", "Dual Berettas": "elite", "R8 Revolver": "revolver",
+  "CZ75-Auto": "cz75a",
+  "Nova": "nova", "XM1014": "xm1014", "MAG-7": "mag7", "Sawed-Off": "sawedoff",
+  "M249": "m249", "Negev": "negev",
 };
 
 function weaponKey(name) {
-  const n = String(name || "").toLowerCase();
-  if (n.includes("awp") || n.includes("ssg") || n.includes("scar") || n.includes("g3sg1")) return "awp";
-  if (n.includes("ak-47") || n.includes("galil")) return "ak";
-  if (n.includes("m4") || n.includes("famas") || n.includes("aug") || n.includes("sg 553")) return "m4";
-  if (n.includes("mp") || n.includes("mac-10") || n.includes("ump") || n.includes("p90") || n.includes("bizon")) return "smg";
-  if (n.includes("glock") || n.includes("usp") || n.includes("p2000") || n.includes("p250")
-      || n.includes("deagle") || n.includes("desert") || n.includes("tec-9") || n.includes("five")
-      || n.includes("revolver") || n.includes("berettas") || n.includes("cz75")) return "pistol";
-  if (n.includes("knife") || n.includes("bayonet") || n.includes("karambit") || n.includes("talon")) return "knife";
-  if (n.includes("grenade") || n.includes("molotov") || n.includes("flash")) return "grenade";
+  const raw = String(name || "").trim().toLowerCase();
+  if (WEAPON_MAP[raw]) return WEAPON_MAP[raw];
+  if (raw.includes("knife") || raw.includes("bayonet") || raw.includes("karambit") || raw.includes("talon")) return "knifec";
+  if (raw.includes("grenade") || raw.includes("molotov") || raw.includes("flash")) return "grenade";
+  if (raw.includes("awp") || raw.includes("ssg") || raw.includes("scar") || raw.includes("g3sg1")) return "awp";
+  if (raw.includes("ak") || raw.includes("galil")) return "ak47";
+  if (raw.includes("m4")) return "m4a4";
+  if (raw.includes("deagle") || raw.includes("desert")) return "deagle";
+  if (raw.includes("glock")) return "glock";
+  if (raw.includes("usp")) return "usps";
+  if (raw.includes("tec")) return "tec9";
+  if (raw.includes("mp") || raw.includes("mac") || raw.includes("ump") || raw.includes("p90")) return "mp9";
   return "default";
 }
 
@@ -262,7 +312,10 @@ function renderPlayerCards() {
             <svg class="shield" viewBox="0 0 12 14"><path d="M6 .8 11 2.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V2.6z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
             <i class="js-armor">0</i>
           </span>
-          <span class="pc-weapon"><svg class="gun js-weapon" viewBox="0 0 64 22">${weaponSvgInner(p.weapon || "")}</svg></span>
+          <span class="pc-weapon">
+            <img class="gun-img js-gun-img" alt="" hidden>
+            <svg class="gun js-weapon" viewBox="0 0 64 22">${weaponSvgInner(p.weapon || "")}</svg>
+          </span>
           <span class="pc-deadmark">✕</span>
         </div>`;
       host.appendChild(card);
@@ -359,10 +412,22 @@ function updateDynamicStats(force = false) {
       const moneyEl = card.querySelector(".js-money");
       if (moneyEl) moneyEl.textContent = "$" + (fr.money || 0);
       const gunEl = card.querySelector(".js-weapon");
+      const imgEl = card.querySelector(".js-gun-img");
       const wname = (state.replay.weaponTable || [])[(fr.weaponIdx || 1) - 1] || "";
       if (gunEl && gunEl.dataset.w !== wname) {
         gunEl.dataset.w = wname;
         gunEl.innerHTML = weaponSvgInner(wname);
+        const slug = WEAPON_ICON[wname];
+        if (imgEl && slug) {
+          imgEl.onerror = () => { imgEl.hidden = true; gunEl.style.display = ""; };
+          imgEl.onload = () => { imgEl.hidden = false; gunEl.style.display = "none"; };
+          imgEl.src = `/assets/weapons/${slug}.png`;
+          imgEl.alt = wname;
+        } else if (imgEl) {
+          imgEl.hidden = true;
+          imgEl.removeAttribute("src");
+          gunEl.style.display = "";
+        }
       }
       card.querySelectorAll(".pc-nades .nd").forEach((dot) => {
         const bit = +dot.dataset.n;

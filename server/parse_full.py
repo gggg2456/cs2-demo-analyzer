@@ -117,6 +117,30 @@ def _nade_mask(inventory):
     return mask
 
 
+PRIMARY_HINTS = ("AK-47", "M4A4", "M4A1-S", "M4A1", "AWP", "SSG 08", "AUG", "SG 553",
+                 "Galil AR", "FAMAS", "G3SG1", "SCAR-20", "MP9", "MAC-10", "MP7",
+                 "MP5-SD", "UMP-45", "P90", "PP-Bizon", "Nova", "XM1014", "MAG-7",
+                 "Sawed-Off", "M249", "Negev")
+PISTOL_HINTS = ("Glock-18", "USP-S", "P2000", "P250", "Five-SeveN", "Tec-9",
+                "Desert Eagle", "Dual Berettas", "R8 Revolver", "CZ75-Auto")
+
+
+def display_weapon(active, inventory):
+    """HUD shows a real gun: active weapon if it is one, else primary, else pistol."""
+    if active in PRIMARY_HINTS or active in PISTOL_HINTS:
+        return active
+    inv = [i for i in (inventory or []) if isinstance(i, str)]
+    for name in PRIMARY_HINTS:
+        if name in inv:
+            return name
+    for name in PISTOL_HINTS:
+        if name in inv:
+            return name
+    if active in ("C4 Explosive", "C4"):
+        return "C4 Explosive"
+    return active or ""
+
+
 def _buy_label(equip_avg, pistol_round):
     if pistol_round:
         return "pistol"
@@ -415,10 +439,11 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
     # ---------------------------------------------------------------- positions
     say("整理回放位置", 72)
 
+    def _hud_weapon(r):
+        return display_weapon(str(r.get("active_weapon_name") or ""), r.get("inventory"))
+
     weapon_names = sorted({
-        str(r.get("active_weapon_name"))
-        for rows in rows_by_tick.values() for r in rows
-        if r.get("active_weapon_name")
+        w for rows in rows_by_tick.values() for w in (_hud_weapon(r) for r in rows) if w
     })
     weapon_index = {name: i + 1 for i, name in enumerate(weapon_names)}  # 0 = unknown
 
@@ -440,7 +465,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
                     round(_num(r.get("yaw"), 0) or 0, 1),
                     int(_num(r.get("armor_value"), 0) or 0),
                     int(_num(r.get("balance"), 0) or 0),
-                    weapon_index.get(str(r.get("active_weapon_name")), 0),
+                    weapon_index.get(_hud_weapon(r), 0),
                     _nade_mask(r.get("inventory")),
                 ])
             if frame:

@@ -499,3 +499,10 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 .pcard.off .pc-deadmark { display: block; }
 .pcard.dead { opacity: .5; filter: grayscale(.85); }
 .pcard.dead .pc-hp { color: #e2564d; }
+
+/* weapon icon assets (white silhouette via filter) */
+.pcard .pc-weapon .gun-img {
+  height: 22px; width: auto; max-width: 62px; object-fit: contain;
+  filter: brightness(0) invert(1) drop-shadow(0 1px 1px rgba(0,0,0,.55));
+}
+.pcard.off .pc-weapon .gun-img { opacity: .35; }
