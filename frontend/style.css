@@ -437,3 +437,65 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
   0% { box-shadow: 0 0 0 2px var(--pcolor, var(--accent)); }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
+
+/* ================= broadcast player cards ================= */
+.pcard {
+  display: flex; flex-direction: column; padding: 0; overflow: hidden;
+  border-radius: 6px; border: 1px solid #1b2432; background: #0b1017;
+  height: 68px; min-height: 68px; font-family: "Impact", "Arial Black", "Segoe UI", sans-serif;
+  letter-spacing: .02em; cursor: pointer;
+}
+.pcard.selected { outline: 1px solid var(--pcolor, var(--accent)); }
+.pcard .pc-top {
+  display: grid; grid-template-columns: 20px minmax(0,1fr) auto auto; grid-template-rows: 18px 14px;
+  column-gap: 5px; align-items: center; padding: 2px 7px 1px; background: linear-gradient(180deg,#101823,#0b1118);
+}
+.pcard .pc-avatar { grid-row: 1 / span 2; width: 20px; height: 20px; }
+.pcard .pc-avatar .av-mini {
+  display: block; width: 20px; height: 20px; border-radius: 50%; overflow: hidden;
+  background: var(--pcolor, #2a3646); border: 1px solid var(--pcolor, #2a3646);
+  font: 700 9px/20px "Segoe UI", sans-serif; text-align: center; color: #061019;
+}
+.pcard .pc-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pcard .pc-name {
+  grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 800; color: #f2f7fd;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: .03em;
+}
+.pcard .pc-kd {
+  grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: 3px;
+  font: 700 11px/1 "Segoe UI", sans-serif; color: #cfd9e7;
+}
+.pcard .pc-kd .ic { width: 10px; height: 10px; color: #7f8ea3; }
+.pcard .pc-kd .js-k { color: #f4f8ff; }
+.pcard .pc-kd .js-d { font-style: normal; color: #93a3b8; }
+.pcard .pc-money {
+  grid-column: 3; grid-row: 2; font: 700 10.5px/1 "Segoe UI", sans-serif; color: #7ee787;
+}
+.pcard .pc-nades { grid-column: 4; grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 2px; align-items: flex-end; }
+.pcard .pc-nades .nd {
+  width: 6px; height: 3px; border-radius: 2px; background: #d7e2ef; opacity: .95;
+}
+.pcard .pc-nades .nd.flash { background: #f2e28a; }
+.pcard .pc-nades .nd.fire { background: #ff8a4c; }
+.pcard .pc-nades .nd.he { background: #ff6b5e; }
+.pcard .pc-nades .nd.spent { opacity: .18; }
+.pcard .pc-bot {
+  flex: 1; display: grid; grid-template-columns: auto auto 1fr auto; align-items: center;
+  gap: 6px; padding: 1px 7px 2px; background: var(--team-fill); overflow: hidden;
+  color: #06110b;
+}
+.pcard.t { --team-fill: linear-gradient(90deg, #f0b429, #d99a12); }
+.pcard.ct { --team-fill: linear-gradient(90deg, #3d8bff, #2f6ed0); color: #eaf4ff; }
+.pcard .pc-hp { font: 800 21px/.92 "Impact", "Arial Black", sans-serif; letter-spacing: .02em; }
+.pcard .pc-hp.low { color: #ff3b30; animation: hpblink .8s steps(2) infinite; }
+@keyframes hpblink { 50% { opacity: .45; } }
+.pcard .pc-armor { display: flex; align-items: center; gap: 2px; font: 700 10px/1 "Segoe UI", sans-serif; opacity: .9; }
+.pcard .pc-armor .shield { width: 11px; height: 13px; }
+.pcard .pc-weapon { justify-self: end; display: flex; align-items: center; }
+.pcard .pc-weapon .gun { width: 58px; height: 20px; fill: #ffffff; filter: drop-shadow(0 1px 1px rgba(0,0,0,.45)); }
+.pcard .pc-deadmark { display: none; font: 800 18px/1 "Segoe UI", sans-serif; color: #7a1d16; }
+.pcard.off .pc-weapon { opacity: .35; }
+.pcard.off .pc-bot { filter: grayscale(.55) brightness(.7); }
+.pcard.off .pc-deadmark { display: block; }
+.pcard.dead { opacity: .5; filter: grayscale(.85); }
+.pcard.dead .pc-hp { color: #e2564d; }

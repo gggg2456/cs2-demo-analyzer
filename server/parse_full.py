@@ -100,6 +100,23 @@ def _equipment_value(inventory):
     return total
 
 
+NADE_BITS = {
+    "Smoke Grenade": 1,
+    "Flashbang": 2,
+    "Molotov": 4,
+    "Incendiary Grenade": 4,
+    "High Explosive Grenade": 8,
+    "Decoy Grenade": 16,
+}
+
+
+def _nade_mask(inventory):
+    mask = 0
+    for item in inventory or []:
+        mask |= NADE_BITS.get(item, 0)
+    return mask
+
+
 def _buy_label(equip_avg, pistol_round):
     if pistol_round:
         return "pistol"
@@ -259,7 +276,8 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
     try:
         tk = pl.from_pandas(d.parser.parse_ticks(
             wanted_props=["X", "Y", "Z", "health", "armor_value", "team_num", "is_alive",
-                          "yaw", "last_place_name", "inventory", "balance", "game_time"],
+                          "yaw", "last_place_name", "inventory", "balance", "game_time",
+                          "active_weapon_name"],
             ticks=tick_list,
         ))
     except Exception as exc:  # noqa: BLE001 - keep the old road working
@@ -397,6 +415,13 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
     # ---------------------------------------------------------------- positions
     say("整理回放位置", 72)
 
+    weapon_names = sorted({
+        str(r.get("active_weapon_name"))
+        for rows in rows_by_tick.values() for r in rows
+        if r.get("active_weapon_name")
+    })
+    weapon_index = {name: i + 1 for i, name in enumerate(weapon_names)}  # 0 = unknown
+
     def frames_for(rd, step):
         out = []
         for tick in range(rd["start_tick"], rd["end_tick"] + 1, max(1, step)):
@@ -408,8 +433,16 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
                 pxy = _px(meta, _num(r.get("X")), _num(r.get("Y")))
                 if not pxy:
                     continue
-                frame.append([index_of[sid], pxy[0], pxy[1], int(_num(r.get("health"), 0) or 0),
-                              1 if r.get("is_alive") else 0, round(_num(r.get("yaw"), 0) or 0, 1)])
+                frame.append([
+                    index_of[sid], pxy[0], pxy[1],
+                    int(_num(r.get("health"), 0) or 0),
+                    1 if r.get("is_alive") else 0,
+                    round(_num(r.get("yaw"), 0) or 0, 1),
+                    int(_num(r.get("armor_value"), 0) or 0),
+                    int(_num(r.get("balance"), 0) or 0),
+                    weapon_index.get(str(r.get("active_weapon_name")), 0),
+                    _nade_mask(r.get("inventory")),
+                ])
             if frame:
                 out.append({"sec": round((tick - rd["start_tick"]) / rate, 1), "rows": frame})
         return out
@@ -516,6 +549,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
     replay = {
         "runId": run_dir.name, "map": game_map, "mode": mode, "myId": my_id,
         "awpy": "2.0.1", "tickRate": rate,
+        "frameSchema": 2, "weaponTable": weapon_names,
         "radar": ({"image": meta["image"], "size": meta.get("size", 1024),
                    "scale": meta.get("scale"),
                    "landmarks": meta.get("landmarks", {})} if meta else None),

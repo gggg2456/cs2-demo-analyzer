@@ -175,6 +175,49 @@ function renderHeader() {
   applyTeamBadge("CT");
 }
 
+
+/* ---------------- broadcast-style player card helpers ---------------- */
+const WEAPON_SHAPES = {
+  awp: "M2 8h20l3-2h9l2-3h4v6h6l10 1v3H42l-3 2H28l-2 2H16l-2-2H2z",
+  ak: "M2 7h18l4-3h10l1 3h8l3 2v3h-9l-2 3-8 6h-6l4-7H14l-3 2H2z",
+  m4: "M2 8h16l2-3h12l1 3h6l2 2v3H32l-2 2H20l-4 2H9l2-4H2z",
+  smg: "M2 8h14l2-2h8l1 2h5l2 2v2H24l-3 2h-6l-2 2H4z",
+  pistol: "M6 6h14l2 3v2h-4l-2 4-3 5h-5l2-7H6z",
+  knife: "M4 10h12l6-4 3 2-6 6 3 3-2 2-5-4H4z",
+  grenade: "M8 7h8v3h3v6a4 4 0 0 1-4 4h-6a4 4 0 0 1-4-4V10h3z",
+  default: "M2 8h20l4-3h8l1 3h5l2 2v2H30l-2 2H18l-3 3H9l3-6H2z",
+};
+
+function weaponKey(name) {
+  const n = String(name || "").toLowerCase();
+  if (n.includes("awp") || n.includes("ssg") || n.includes("scar") || n.includes("g3sg1")) return "awp";
+  if (n.includes("ak-47") || n.includes("galil")) return "ak";
+  if (n.includes("m4") || n.includes("famas") || n.includes("aug") || n.includes("sg 553")) return "m4";
+  if (n.includes("mp") || n.includes("mac-10") || n.includes("ump") || n.includes("p90") || n.includes("bizon")) return "smg";
+  if (n.includes("glock") || n.includes("usp") || n.includes("p2000") || n.includes("p250")
+      || n.includes("deagle") || n.includes("desert") || n.includes("tec-9") || n.includes("five")
+      || n.includes("revolver") || n.includes("berettas") || n.includes("cz75")) return "pistol";
+  if (n.includes("knife") || n.includes("bayonet") || n.includes("karambit") || n.includes("talon")) return "knife";
+  if (n.includes("grenade") || n.includes("molotov") || n.includes("flash")) return "grenade";
+  return "default";
+}
+
+function weaponSvgInner(name) {
+  const key = weaponKey(name);
+  return `<path d="${WEAPON_SHAPES[key] || WEAPON_SHAPES.default}"></path>`;
+}
+
+function currentRow(steamid) {
+  const d = state.pathDetail;
+  if (!d || !d.frames || !d.frames.length) return null;
+  const f = frameAt(d.frames, state.pathT || 0);
+  if (!f) return null;
+  const idx = state.players.findIndex((p) => p.steamid === steamid);
+  const row = (f.rows || []).find((r) => r[0] === idx);
+  if (!row || row.length < 10) return null;
+  return { hp: row[3], alive: row[4], armor: row[6], money: row[7], weaponIdx: row[8], nades: row[9] };
+}
+
 function renderPlayerCards() {
   const mk = (host, side) => {
     host.innerHTML = "";
@@ -184,32 +227,47 @@ function renderPlayerCards() {
     hdr.innerHTML = `<span class="side-tag">${side}</span>` +
       `<span class="js-team-k">K 0</span><span class="js-team-alive">存活 0</span>`;
     host.appendChild(hdr);
+
     state.players.filter((p) => p.side === side).forEach((p) => {
       const color = playerColor(p);
       const card = document.createElement("div");
       card.className = `pcard ${side.toLowerCase()}` + (p.steamid === state.focusId ? " selected" : "");
       card.dataset.steamid = p.steamid;
       card.style.setProperty("--pcolor", color);
-      card.style.borderLeftColor = color;
       card.onclick = () => {
         state.focusId = p.steamid;
         state.viewMode = "single";
         syncViewUI();
         renderAll();
       };
-      const av = document.createElement("div");
-      av.className = "avatar";
-      const who = document.createElement("div");
-      who.className = "who";
-      who.innerHTML = `<b>${p.name || "?"}</b>` +
-        `<span class="muted">ADR <i class="js-adr">0.0</i> · KAST <i class="js-kast">0</i>%</span>`;
-      const kd = document.createElement("div");
-      kd.className = "kd";
-      kd.innerHTML = `<b class="js-k">0</b> / <i class="js-d">0</i><span>K / D</span>` +
-        `<em class="js-dead" hidden>阵亡</em>`;
-      card.append(av, who, kd);
+      card.innerHTML = `
+        <div class="pc-top">
+          <span class="pc-avatar"><span class="av-mini"></span></span>
+          <b class="pc-name">${p.name || "?"}</b>
+          <span class="pc-kd">
+            <svg class="ic" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 0v3M6 9v3M0 6h3M9 6h3" stroke="currentColor" stroke-width="1.2"/></svg>
+            <b class="js-k">0</b>
+            <svg class="ic" viewBox="0 0 12 12"><path d="M6 1a3 3 0 0 1 3 3v2l1.4 1.6v1H1.6v-1L3 6V4a3 3 0 0 1 3-3zM4.6 9.2h2.8A1.6 1.6 0 0 1 6 10.8a1.6 1.6 0 0 1-1.4-1.6z" fill="currentColor"/></svg>
+            <i class="js-d">0</i>
+          </span>
+          <span class="pc-money js-money">$0</span>
+          <span class="pc-nades">
+            <i class="nd smoke" data-n="1"></i><i class="nd flash" data-n="2"></i>
+            <i class="nd fire" data-n="4"></i><i class="nd he" data-n="8"></i>
+          </span>
+        </div>
+        <div class="pc-bot">
+          <span class="pc-hp js-hp">100</span>
+          <span class="pc-armor" title="护甲">
+            <svg class="shield" viewBox="0 0 12 14"><path d="M6 .8 11 2.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V2.6z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+            <i class="js-armor">0</i>
+          </span>
+          <span class="pc-weapon"><svg class="gun js-weapon" viewBox="0 0 64 22">${weaponSvgInner(p.weapon || "")}</svg></span>
+          <span class="pc-deadmark">✕</span>
+        </div>`;
       host.appendChild(card);
-      mountAvatar(av, p);
+      const av = card.querySelector(".av-mini");
+      if (av) mountAvatar(av, p);
     });
   };
   mk($("sideT"), "T");
@@ -288,6 +346,30 @@ function updateDynamicStats(force = false) {
     // 只在本回合尚未结束时把阵亡者置灰（回合一结束全员阵亡，不该全灰）
     const dur = state.pathDetail?.duration || 0;
     const midRound = (state.pathT || 0) < dur - 0.6;
+    // per-frame card data (hp / armor / money / weapon / grenades)
+    const fr = currentRow(card.dataset.steamid);
+    if (fr) {
+      const hpEl = card.querySelector(".js-hp");
+      if (hpEl) {
+        hpEl.textContent = String(Math.max(0, fr.alive ? fr.hp : 0));
+        hpEl.classList.toggle("low", fr.alive && fr.hp <= 25);
+      }
+      const armEl = card.querySelector(".js-armor");
+      if (armEl) armEl.textContent = String(fr.armor || 0);
+      const moneyEl = card.querySelector(".js-money");
+      if (moneyEl) moneyEl.textContent = "$" + (fr.money || 0);
+      const gunEl = card.querySelector(".js-weapon");
+      const wname = (state.replay.weaponTable || [])[(fr.weaponIdx || 1) - 1] || "";
+      if (gunEl && gunEl.dataset.w !== wname) {
+        gunEl.dataset.w = wname;
+        gunEl.innerHTML = weaponSvgInner(wname);
+      }
+      card.querySelectorAll(".pc-nades .nd").forEach((dot) => {
+        const bit = +dot.dataset.n;
+        dot.classList.toggle("spent", !((fr.nades || 0) & bit));
+      });
+      card.classList.toggle("off", !fr.alive);
+    }
     card.classList.toggle("dead", !!row.dead && midRound);
     const deadEl = card.querySelector(".js-dead");
     if (deadEl) deadEl.hidden = !row.dead;
