@@ -17,7 +17,38 @@ from urllib.parse import urlsplit
 import requests
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-import parse_full
+# ------------------------------------------------------------------ logging
+import logging
+import sys
+import traceback
+
+
+def _log_path():
+    base = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+    return base / "app_debug.log"
+
+
+LOG_FILE = _log_path()
+logging.basicConfig(
+    filename=str(LOG_FILE),
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(threadName)s] %(message)s",
+    encoding="utf-8",
+)
+log = logging.getLogger("roundlab")
+log.info("=" * 60)
+log.info("boot: frozen=%s exe=%s cwd=%s", getattr(sys, "frozen", False), sys.executable, os.getcwd())
+
+
+def parse_demo(*args, **kwargs):
+    """Import awpy/polars lazily: keeps the window opening fast."""
+    try:
+        import parse_full as _pf
+        return _pf.parse(*args, **kwargs)
+    except Exception:
+        log.exception("parse_demo failed")
+        raise
+
 
 import paths
 
@@ -147,7 +178,7 @@ def start_parse(run_id, demo_path, mode, my_id):
             set_job(run_id, stage=stage, progress=pct)
 
         try:
-            replay, summary = parse_full.parse(demo_path, RUNS / run_id, MAPS, mode, my_id, say)
+            replay, summary = parse_demo(demo_path, RUNS / run_id, MAPS, mode, my_id, say)
             set_job(run_id, status="done", stage="完成", progress=100,
                     map=replay["map"], summary=summary, rounds=replay["meta"]["roundCount"])
         except Exception as exc:  # surfaced verbatim to the upload page
@@ -352,7 +383,7 @@ def _prepare_and_parse(run_id, url, mode, my_id):
                     demo_path.replace(final)
 
                 say("开始解析", 58)
-                replay, summary = parse_full.parse(final, RUNS / run_id, MAPS, mode, my_id,
+                replay, summary = parse_demo(final, RUNS / run_id, MAPS, mode, my_id,
                                                    lambda stage, pct: say(stage, 55 + int(pct * 0.45)))
                 set_job(run_id, status="done", stage="完成", progress=100,
                         map=replay["map"], summary=summary, rounds=replay["meta"]["roundCount"])
@@ -638,7 +669,19 @@ def _open_browser():
         pass
 
 
+@app.errorhandler(Exception)
+def _log_unhandled(exc):
+    log.exception("unhandled error: %s %s", request.method, request.path)
+    return jsonify({"error": type(exc).__name__}), 500
+
+
 if __name__ == "__main__":
     threading.Thread(target=_open_browser, daemon=True).start()
     print("CS2 Demo Analyzer -> http://127.0.0.1:8765", flush=True)
-    app.run(host="127.0.0.1", port=8765, threaded=True, use_reloader=False)
+    try:
+        log.info("flask starting on 127.0.0.1:8765")
+        app.run(host="127.0.0.1", port=8765, threaded=True, use_reloader=False,
+                debug=False, use_debugger=False)
+    except Exception:
+        log.exception("flask failed to start")
+        raise

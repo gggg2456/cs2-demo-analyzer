@@ -65,7 +65,9 @@ async function bootSplash() {
   const done = (ok) => {
     clearInterval(tick);
     fill.style.width = "100%";
-    if (tip) tip.textContent = ok ? "引擎就绪，正在进入…" : "本地引擎未响应，仍可尝试上传";
+    if (tip) tip.textContent = ok
+      ? "引擎就绪，正在进入…"
+      : "后端未就绪，请查看 EXE 同级的 app_debug.log";
     setTimeout(hideSplash, ok ? 260 : 900);
   };
   const started = Date.now();
