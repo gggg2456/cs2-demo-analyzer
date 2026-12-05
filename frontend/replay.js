@@ -110,7 +110,8 @@ async function boot() {
   renderEconomy();
   renderMatrix();
   renderRadar();
-  initPath();
+  $("backBtn")?.addEventListener("click", backToUpload);
+initPath();
   initStory();
   $("shareBtn")?.addEventListener("click", sharePoster);
   state.tone = localStorage.getItem("cs2tone") === "roast" ? "roast" : "coach";
@@ -2550,6 +2551,22 @@ async function sharePoster() {
 }
 
 /* ------------------------------------------------------------------ start */
+/* ---------------------------------------------------------------- back to upload */
+function backToUpload() {
+  try {
+    // clear everything the analysis page may have cached
+    ["cs2run", "cs2run_boot", "replayData", "runId", "cs2_blob", "rlDebugLog"].forEach((k) => {
+      sessionStorage.removeItem(k);
+      localStorage.removeItem(k);
+    });
+    sessionStorage.clear();
+  } catch (e) { /* storage may be unavailable */ }
+  state.boot = null;
+  state.replay = null;
+  state.pathDetail = null;
+  window.location.href = "/";
+}
+
 window.RL = {
   state,
   boot,
@@ -2561,6 +2578,7 @@ window.RL = {
   setTone,
   pathStats,
   posterSpecialLine,
+  backToUpload,
   gunLabel,
   cleanWeaponName,
   computeDynamic,
