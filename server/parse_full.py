@@ -8,6 +8,7 @@ There is no Demo.snapshots / demo.rounds / demo.stats / demo.round_economy in 2.
 so rounds, economy and per-player stats are aggregated here from events + ticks.
 """
 import json
+import re
 from collections import Counter
 import math
 import time
@@ -55,14 +56,19 @@ def compute_team_scores(rounds, round_sides):
     side each team holds at the END of the match, so the HUD labels stay truthful.
     """
     if not rounds or not round_sides:
-        return {"T": 0, "CT": 0}, 0, {"A": 0, "B": 0}, {"T": "A", "CT": "B"}, []
+        return {"T": 0, "CT": 0}, 0, {"A": 0, "B": 0}, {"T": "A", "CT": "B"}, [], []
     first = round_sides[0] or {}
     team_a = {sid for sid, side in first.items() if side == "T"}
     team_b = {sid for sid, side in first.items() if side == "CT"}
     wins = {"A": 0, "B": 0}
     draws = 0
     round_teams = []
+    round_a_sides = []
     for rd, sm in zip(rounds, round_sides):
+        sm0 = sm or first
+        a_t = sum(1 for sid in team_a if sm0.get(sid) == "T")
+        b_t = sum(1 for sid in team_b if sm0.get(sid) == "T")
+        round_a_sides.append("T" if a_t >= b_t else "CT")
         winner = rd.get("winner")
         if winner not in ("T", "CT"):
             draws += 1
@@ -90,7 +96,7 @@ def compute_team_scores(rounds, round_sides):
 
     side_team = {"T": team_at("T"), "CT": team_at("CT")}
     side_score = {"T": wins[side_team["T"]], "CT": wins[side_team["CT"]]}
-    return side_score, draws, wins, side_team, round_teams
+    return side_score, draws, wins, side_team, round_teams, round_a_sides
 
 
 def _side(team_num):
@@ -226,6 +232,23 @@ def attribute_weapon_origins(kills, rows_by_tick, round_start, rate, purchases):
 
 def reverses(seq):
     return list(seq)
+
+
+WEAPON_SUFFIX_RE = re.compile(r"_(vip|alt|lastshot|off|on|secondary|primary|prefab|bonus|silenced?|custom)\w*$")
+
+
+def clean_weapon(name):
+    """Strip engine state suffixes ('galilar_vip' -> 'galilar'); keeps real ids like
+    m4a1_silencer / usp_silencer intact."""
+    if not name:
+        return ""
+    key = str(name).strip().lower().replace("weapon_", "")
+    if key in KILL_WEAPON_ALIAS or key in ("m4a1_silencer", "usp_silencer", "usp_s", "m4a1_s"):
+        return key
+    m = WEAPON_SUFFIX_RE.search(key)
+    if m:
+        key = key[:m.start()]
+    return key
 
 
 def weapon_kind(weapon):
@@ -462,9 +485,11 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
 
     # roster (freeze ticks include all ten players)
     roster = {}
+    presence = {}
     for tick_rows in rows_by_tick.values():
         for r in tick_rows:
             sid = str(r["steamid"])
+            presence[sid] = presence.get(sid, 0) + 1
             if sid not in roster:
                 roster[sid] = {"steamid": sid, "name": r.get("name"), "side": _side(r.get("team_num"))}
     players_sorted = sorted(roster.values(), key=lambda p: (p["side"] != "T", p["name"] or ""))
@@ -511,10 +536,11 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
             "attackerSide": _side(k.get("attacker_team_num")),
             "victimSteamid": str(k.get("user_steamid") or "") or None,
             "victim": k.get("user_name"), "victimSide": _side(k.get("user_team_num")),
-            "weapon": k.get("weapon"),
-            "kind": weapon_kind(k.get("weapon")),
-            "icon": ("taser.png" if weapon_kind(k.get("weapon")) == "taser"
-                     else "knife.png" if weapon_kind(k.get("weapon")) == "knife" else None),
+            "weapon": clean_weapon(k.get("weapon")),
+            "weaponRaw": k.get("weapon"),
+            "kind": weapon_kind(clean_weapon(k.get("weapon"))),
+            "icon": ("taser.png" if weapon_kind(clean_weapon(k.get("weapon"))) == "taser"
+                     else "knife.png" if weapon_kind(clean_weapon(k.get("weapon"))) == "knife" else None),
             "headshot": bool(k.get("headshot")),
             "traded": bool(k.get("is_trade")) if "is_trade" in k else None,
             "apx": _px(meta, _num(k.get("attacker_X")), _num(k.get("attacker_Y"))),
@@ -528,20 +554,36 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
     # ---------------------------------------------------------------- damage
     dmg_round, dmg_player = {}, {}
     damage_events = []
-    for h in hurts:
+    # effective damage: a hit can only remove the victim's remaining HP in that round
+    hp_left = {}
+    for h in sorted(hurts, key=lambda x: int(x["tick"])):
         rd = round_of(int(h["tick"]))
         side = _side(h.get("attacker_team_num"))
+        victim_side = _side(h.get("user_team_num"))
         if not rd or side not in ("T", "CT"):
             continue
+        atk = str(h.get("attacker_steamid") or "")
+        vic = str(h.get("user_steamid") or "")
+        if not atk or atk == vic:            # suicide / world damage
+            continue
+        if victim_side in ("T", "CT") and victim_side == side:
+            continue                          # friendly fire does not count for ADR
         val = _num(h.get("dmg_health"), 0) or 0
+        if val <= 0:
+            continue
+        hkey = (rd["num"], vic)
+        left = hp_left.get(hkey, 100.0)
+        val = min(val, max(0.0, left))
+        if val <= 0:
+            continue
+        hp_left[hkey] = max(0.0, left - val)
         dmg_round.setdefault(rd["num"], {"T": 0.0, "CT": 0.0})[side] += val
-        sid = str(h.get("attacker_steamid") or "")
-        if sid in index_of:
-            dmg_player[sid] = dmg_player.get(sid, 0.0) + val
+        if atk in index_of:
+            dmg_player[atk] = dmg_player.get(atk, 0.0) + val
             damage_events.append({
                 "r": rd["num"],
                 "s": round((int(h["tick"]) - rd["start_tick"]) / rate, 1),
-                "p": sid,
+                "p": atk,
                 "d": int(val),
             })
 
@@ -661,6 +703,22 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
 
     # ---------------------------------------------------------------- players
     say("汇总选手数据", 93)
+    # ---- strict roster: only real players (no coaches/spectators/subs) ----
+    min_presence = max(1, int(0.5 * max(1, len(rounds))))
+    eligible = [x for x in roster.values()
+                if x["side"] in ("T", "CT") and presence.get(x["steamid"], 0) >= min_presence]
+    kept, excluded = [], []
+    for side_name in ("T", "CT"):
+        side_players = sorted([x for x in eligible if x["side"] == side_name],
+                              key=lambda x: -presence.get(x["steamid"], 0))
+        kept.extend(side_players[:5])
+        excluded.extend(p["name"] for p in side_players[5:])
+    leftovers = [x for x in roster.values() if x not in kept]
+    excluded.extend(p.get("name") for p in leftovers if p.get("name"))
+    if kept:
+        players_sorted = sorted(kept, key=lambda p: (p["side"] != "T", p["name"] or ""))
+        index_of = {p["steamid"]: i for i, p in enumerate(players_sorted)}
+
     total_rounds = len(rounds)
     stats = {p["steamid"]: {"kills": 0, "deaths": 0, "assists": assists.get(p["steamid"], 0),
                             "hk": 0, "ok": 0, "od": 0, "multi": {}, "damage": 0.0}
@@ -689,6 +747,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
             if n >= 2 and a in stats:
                 stats[a]["multi"][str(n)] = stats[a]["multi"].get(str(n), 0) + 1
 
+    team_a_ids = {x["steamid"] for x in players_sorted if x.get("side") == "T"}
     players = []
     for p in players_sorted:
         s = stats[p["steamid"]]
@@ -703,6 +762,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
         adr = round(dmg / max(1, total_rounds), 1)
         players.append({
             "steamid": p["steamid"], "name": p["name"], "side": p["side"],
+            "team": ("A" if p["steamid"] in team_a_ids else "B"),
             "kills": s["kills"], "deaths": s["deaths"], "assists": s["assists"],
             "headshotKills": s["hk"],
             "headshotPct": round(100.0 * s["hk"] / max(1, s["kills"]), 1),
@@ -729,7 +789,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
             if side:
                 sm[str(row["steamid"])] = side
         round_sides.append(sm)
-    score, draws, team_wins, side_team, round_teams = compute_team_scores(rounds, round_sides)
+    score, draws, team_wins, side_team, round_teams, round_a_sides = compute_team_scores(rounds, round_sides)
     _names = {p["steamid"]: p.get("name") for p in players_sorted}
     stat_t, titles_t = special_stats(kills, lambda sid: _names.get(sid, sid))
 
@@ -746,6 +806,7 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
         "rounds": [{"num": rd["num"], "winner": rd["winner"], "reason": rd["reason"],
                     "duration": rd["duration"],
                     "winTeam": round_teams[i] if i < len(round_teams) else "DRAW",
+                    "teamASide": round_a_sides[i] if i < len(round_a_sides) else "T",
                     **economy.get(rd["num"], {})} for i, rd in enumerate(rounds)],
         "kills": kills,
         "damageEvents": damage_events,
@@ -757,6 +818,8 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
                  "durationSec": round(sum(rd["duration"] for rd in rounds), 0),
                  "draws": draws, "teamWins": team_wins, "sideTeam": side_team,
                  "scoreMethod": "round_end + halftime-aware team attribution",
+                 "scoreSchema": 2,
+                 "excludedPlayers": [n for n in excluded if n],
                  "weaponPickupKills": sum(1 for k in kills if k.get("originPlayer")),
                  "specialStats": {"taserKills": stat_t["taserKills"], "knifeKills": stat_t["knifeKills"],
                                   "taserDeaths": stat_t["taserDeaths"], "knifeDeaths": stat_t["knifeDeaths"],

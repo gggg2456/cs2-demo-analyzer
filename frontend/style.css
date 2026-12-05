@@ -556,3 +556,9 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 }
 .title-chip b { color: #f5c542; }
 .title-chip i { color: #7f8ea3; font-style: normal; margin-left: 3px; }
+
+.pcard .pc-adr {
+  grid-column: 2; grid-row: 2; font: 600 9.5px/1 "Segoe UI", sans-serif;
+  color: #8fa2ba; letter-spacing: .02em;
+}
+.pcard .pc-adr i { font-style: normal; color: #d7e2ef; font-weight: 700; }

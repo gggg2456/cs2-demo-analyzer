@@ -108,7 +108,12 @@ def cache_is_current(run_id):
         raw = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return int(raw.get("frameSchema") or 0) >= FRAME_SCHEMA_MIN
+    if int(raw.get("frameSchema") or 0) < FRAME_SCHEMA_MIN:
+        return False
+    if int(raw.get("meta", {}).get("scoreSchema") or 0) < 2:
+        return False
+    rounds = raw.get("rounds") or []
+    return bool(rounds) and all(r.get("winTeam") and r.get("teamASide") for r in rounds)
 
 
 def load_players_meta():
@@ -188,19 +193,29 @@ def start_parse(run_id, demo_path, mode, my_id):
 
 
 # ------------------------------------------------------------------ pages
+def _html(name):
+    """HTML must never be cached: a stale page keeps pointing at old script versions."""
+    resp = send_from_directory(FRONTEND, name)
+    resp.headers["Cache-Control"] = "no-store, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
 @app.get("/")
 def index():
-    return send_from_directory(FRONTEND, "index.html")
+    return _html("index.html")
 
 
 @app.get("/replay")
 def replay_page():
-    return send_from_directory(FRONTEND, "replay.html")
+    return _html("replay.html")
 
 
 @app.get("/static/<path:name>")
 def static_files(name):
-    return send_from_directory(FRONTEND, name)
+    resp = send_from_directory(FRONTEND, name)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.get("/assets/<path:name>")

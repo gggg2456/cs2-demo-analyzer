@@ -155,38 +155,71 @@ function liveScore() {
   const r = state.replay;
   const rounds = r.rounds || [];
   const cur = state.pathRound || state.currentRound || 1;
-  const sideTeam = r.meta?.sideTeam || {};
   const detail = state.pathDetail;
   const curDur = (detail && detail.round === cur)
     ? (detail.duration || 0)
     : (rounds.find((x) => x.num === cur)?.duration || 0);
   const curDone = (state.pathT || 0) >= Math.max(0, curDur - 0.15);
-  const base = { T: 0, CT: 0 };
-  if (!sideTeam.T) {
-    // very old cache without team attribution: fall back to the final numbers
-    return { T: r.teams?.T?.score ?? 0, CT: r.teams?.CT?.score ?? 0, cur, done: curDone, fallback: true };
-  }
+
+  let A = 0, B = 0, counted = 0;
   rounds.forEach((rd) => {
     if (rd.num > cur) return;
     if (rd.num === cur && !curDone) return;
-    const t = rd.winTeam;
-    if (t === "DRAW" || !t) return;
-    if (t === sideTeam.T) base.T += 1;
-    else if (t === sideTeam.CT) base.CT += 1;
+    const w = rd.winTeam;
+    if (!w || w === "DRAW") return;
+    if (w === "A") A += 1; else if (w === "B") B += 1;
+    counted += 1;
   });
-  return { T: base.T, CT: base.CT, cur, done: curDone, fallback: false };
+  const hasAttribution = rounds.some((rd) => rd.winTeam);
+  if (!hasAttribution) {
+    return { A: r.meta?.teamWins?.A ?? r.teams?.T?.score ?? 0,
+             B: r.meta?.teamWins?.B ?? r.teams?.CT?.score ?? 0,
+             cur, done: curDone, fallback: true };
+  }
+  return { A, B, cur, done: curDone, fallback: false };
 }
 
+/* which side is team A / B on in the given round (halftime aware) */
+function sideOfTeam(team, round) {
+  const rounds = state.replay?.rounds || [];
+  const rd = rounds.find((x) => x.num === (round || state.pathRound || 1)) || rounds[0];
+  const aSide = rd?.teamASide || "T";
+  if (team === "A") return aSide;
+  return aSide === "T" ? "CT" : "T";
+}
+
+function applyTeamSides() {
+  const round = state.pathRound || state.currentRound || 1;
+  const sideA = sideOfTeam("A", round), sideB = sideOfTeam("B", round);
+  const label = (sd) => (sd === "T" ? "Terrorists" : "Counter-Terrorists");
+  const tEl = $("teamT"), ctEl = $("teamCT");
+  if (tEl) tEl.textContent = label(sideA);
+  if (ctEl) ctEl.textContent = label(sideB);
+  const inf = state.replay.teamInference || {};
+  const sideT = $("teamTSide"), sideCT = $("teamCTSide");
+  if (sideT) sideT.textContent = `${sideA} · ${(state.replay.players || []).filter((p) => (p.team || "A") === "A")[0]?.name || ""}`;
+  if (sideCT) sideCT.textContent = `${sideB} · ${(state.replay.players || []).filter((p) => (p.team || "A") === "B")[0]?.name || ""}`;
+  document.querySelectorAll(".pcard").forEach((card) => {
+    const team = card.dataset.team || "A";
+    const side = team === "A" ? sideA : sideB;
+    card.classList.toggle("t", side === "T");
+    card.classList.toggle("ct", side === "CT");
+  });
+  const barT = $("teamTStat"), barC = $("teamCTStat");
+  if (barT) { barT.classList.toggle("t", sideA === "T"); barT.classList.toggle("ct", sideA === "CT"); }
+  if (barC) { barC.classList.toggle("t", sideB === "T"); barC.classList.toggle("ct", sideB === "CT"); }
+}
 function renderScoreboard() {
   const sc = liveScore();
+  applyTeamSides();
   const sT = $("scoreT"), sCT = $("scoreCT");
-  if (sT) sT.textContent = String(sc.T);
-  if (sCT) sCT.textContent = String(sc.CT);
+  if (sT) sT.textContent = String(sc.A);
+  if (sCT) sCT.textContent = String(sc.B);
   const hr = $("hudRound");
   if (hr) hr.textContent = `ROUND ${sc.cur}`;
   const hc = $("hudClock");
   if (hc) {
-    hc.textContent = `${sc.T} : ${sc.CT}`;
+    hc.textContent = `${sc.A} : ${sc.B}`;
     hc.title = `截至第 ${sc.cur} 回合${sc.done ? "（已结束）" : "（进行中）"}的比分`;
   }
   const hrounds = $("hudRounds");
@@ -307,19 +340,22 @@ function currentRow(steamid) {
 }
 
 function renderPlayerCards() {
-  const mk = (host, side) => {
+  const mk = (host, teamTag) => {
     host.innerHTML = "";
     const hdr = document.createElement("div");
-    hdr.className = `team-stat ${side.toLowerCase()}`;
-    hdr.id = side === "T" ? "teamTStat" : "teamCTStat";
-    hdr.innerHTML = `<span class="side-tag">${side}</span>` +
+    const sideNowHdr = sideOfTeam(teamTag, state.pathRound || 1);
+    hdr.className = `team-stat ${sideNowHdr.toLowerCase()}`;
+    hdr.id = teamTag === "A" ? "teamTStat" : "teamCTStat";
+    hdr.innerHTML = `<span class="side-tag">${sideNowHdr}</span>` +
       `<span class="js-team-k">K 0</span><span class="js-team-alive">存活 0</span>`;
     host.appendChild(hdr);
 
-    state.players.filter((p) => p.side === side).forEach((p) => {
+    state.players.filter((p) => (p.team || (p.side === "T" ? "A" : "B")) === teamTag).forEach((p) => {
       const color = playerColor(p);
       const card = document.createElement("div");
-      card.className = `pcard ${side.toLowerCase()}` + (p.steamid === state.focusId ? " selected" : "");
+      const sideNow = sideOfTeam(teamTag, state.pathRound || 1);
+      card.className = `pcard ${sideNow.toLowerCase()}` + (p.steamid === state.focusId ? " selected" : "");
+      card.dataset.team = teamTag;
       card.dataset.steamid = p.steamid;
       card.style.setProperty("--pcolor", color);
       card.onclick = () => {
@@ -332,6 +368,7 @@ function renderPlayerCards() {
         <div class="pc-top">
           <span class="pc-avatar"><span class="av-mini"></span></span>
           <b class="pc-name">${p.name || "?"}</b>
+          <span class="pc-adr">ADR <i class="js-adr">0.0</i></span>
           <span class="pc-kd">
             <svg class="ic" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 0v3M6 9v3M0 6h3M9 6h3" stroke="currentColor" stroke-width="1.2"/></svg>
             <b class="js-k">0</b>
@@ -362,8 +399,8 @@ function renderPlayerCards() {
       if (av) mountAvatar(av, p);
     });
   };
-  mk($("sideT"), "T");
-  mk($("sideCT"), "CT");
+  mk($("sideT"), "A");
+  mk($("sideCT"), "B");
   updateDynamicStats(true);
 }
 
@@ -465,7 +502,10 @@ function updateDynamicStats(force = false) {
           }
           return;
         }
-        const slug = WEAPON_ICON[wname];
+        const slug = WEAPON_ICON[wname] || WEAPON_ICON[Object.keys(WEAPON_ICON).find((k) => {
+          const kn = cleanWeaponName(k), wc = cleanWeaponName(wname);
+          return kn && wc && (kn === wc || kn.startsWith(wc) || wc.startsWith(kn));
+        }) || ""];
         const shortName = (wname || "?").replace(/^weapon_/, "").slice(0, 6).toUpperCase();
         if (slug) {
           imgEl.onerror = () => {
@@ -500,8 +540,8 @@ function updateDynamicStats(force = false) {
     if (deadEl) deadEl.hidden = !row.dead;
   });
 
-  const agg = (side) => {
-    const ids = state.players.filter((p) => p.side === side).map((p) => p.steamid);
+  const agg = (teamTag) => {
+    const ids = state.players.filter((p) => (p.team || (p.side === "T" ? "A" : "B")) === teamTag).map((p) => p.steamid);
     let k = 0, alive = 0;
     ids.forEach((sid) => {
       const r = dyn.get(sid);
@@ -509,7 +549,7 @@ function updateDynamicStats(force = false) {
     });
     return { k, alive };
   };
-  const tAgg = agg("T"), cAgg = agg("CT");
+  const tAgg = agg("A"), cAgg = agg("B");
   const tStat = $("teamTStat"), cStat = $("teamCTStat");
   if (tStat) {
     const kEl = tStat.querySelector(".js-team-k"), aEl = tStat.querySelector(".js-team-alive");
@@ -1591,7 +1631,7 @@ function drawPath() {
 /* ---------------- kill feed with weapon provenance ("查枪籍") ---------------- */
 const KILL_WEAPON_LABEL = {
   ak47: "AK-47", m4a1: "M4A4", m4a1_silencer: "M4A1-S", awp: "AWP", ssg08: "SSG 08",
-  galilar: "Galil AR", famas: "FAMAS", aug: "AUG", sg556: "SG 553", g3sg1: "G3SG1",
+  galilar: "加利尔 AR", galil: "加利尔 AR", famas: "FAMAS", aug: "AUG", sg556: "SG 553", g3sg1: "G3SG1",
   scar20: "SCAR-20", mac10: "MAC-10", mp9: "MP9", mp7: "MP7", mp5sd: "MP5-SD",
   ump45: "UMP-45", p90: "P90", bizon: "PP-Bizon", glock: "Glock-18", usp_silencer: "USP-S",
   hkp2000: "P2000", p250: "P250", fiveseven: "Five-SeveN", tec9: "Tec-9",
@@ -1603,10 +1643,25 @@ const KILL_WEAPON_LABEL = {
   knife_karambit: "爪子刀", knife_bayonet: "刺刀",
 };
 
-function gunLabel(w) {
-  const k = String(w || "").toLowerCase();
-  return KILL_WEAPON_LABEL[k] || k.toUpperCase();
+/* defensive weapon-name cleanup: old caches may carry engine suffixes (galilar_vip) */
+function cleanWeaponName(name) {
+  let key = String(name || "").trim().toLowerCase().replace(/^weapon_/, "");
+  if (!key) return "";
+  if (KILL_WEAPON_LABEL[key] || WEAPON_ICON[name]) return key;
+  const stripped = key.replace(/_(vip|alt|lastshot|off|on|secondary|primary|prefab|bonus|silenced?|custom)\w*$/, "");
+  return stripped || key;
 }
+
+function gunLabel(w) {
+  const raw = String(w || "");
+  for (const candidate of [cleanWeaponName(raw), cleanWeaponName(raw).replace(/^galilar$/, "galilar")]) {
+    const hit = KILL_WEAPON_LABEL[candidate];
+    if (hit) return hit;
+  }
+  const pretty = cleanWeaponName(raw).replace(/[_-]+/g, " ").trim();
+  return pretty ? pretty.charAt(0).toUpperCase() + pretty.slice(1) : "未知武器";
+}
+
 
 
 function killKind(k) {
@@ -2498,6 +2553,9 @@ window.RL = {
   setTone,
   pathStats,
   posterSpecialLine,
+  gunLabel,
+  cleanWeaponName,
+  computeDynamic,
   killKind,
   nadeDebug: () => ({
     active: visibleGrenades().map((g) => ({ type: g.type, thrower: g.thrower, sec: g.sec, age: +g.age.toFixed(2) })),
