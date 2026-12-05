@@ -565,17 +565,20 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 
 /* ---- minimal scoreboard: badge + score only, colours follow the side ---- */
 /* --- mirror-symmetric halves: icon+score on the outside, empty towards the centre --- */
-.hud-bar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0; padding: 0; }
+/* fixed three-region bar: sides are always 1:1, centre is a constant width */
+.hud-bar { grid-template-columns: minmax(0, 1fr) 360px minmax(0, 1fr); gap: 0; padding: 0; }
 .hud-bar .team {
   display: flex; align-items: center; gap: 10px; min-width: 0; height: 100%;
   padding: 0 16px; border: 0; border-radius: 0;
 }
 .hud-bar .team.t {
-  justify-content: flex-start;
+  justify-content: flex-end;                /* hugs the centre, frame never moves */
+  padding-right: 20px;
   background: linear-gradient(to right, rgba(244,184,40,.42), rgba(244,184,40,0) 100%);
 }
 .hud-bar .team.ct {
-  justify-content: flex-end;
+  justify-content: flex-start;              /* hugs the centre, frame never moves */
+  padding-left: 20px;
   background: linear-gradient(to left, rgba(61,139,255,.42), rgba(61,139,255,0) 100%);
 }
 .hud-bar .team .team-logo .tag {
@@ -588,7 +591,7 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 .hud-bar .team .score { font-size: 34px; font-weight: 800; line-height: 1; }
 .hud-bar .team.t .score { color: #ffd257; }
 .hud-bar .team.ct .score { color: #7fb6ff; }
-.hud-bar .hud-center { padding: 0 10px; }
+.hud-bar .hud-center { width: 360px; padding: 0; text-align: center; }
 .hud-bar .round-line { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 
 /* centre block: round only, no duplicated big score */
