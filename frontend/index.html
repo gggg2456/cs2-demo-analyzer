@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 上传</title>
-<link rel="stylesheet" href="/static/style.css?v=35">
+<link rel="stylesheet" href="/static/style.css?v=58">
 </head>
 <body class="upload-page">
 
@@ -18,74 +18,56 @@
   </div>
 </div>
 
-<header class="bar">
-  <div class="brand"><span class="dot"></span> CS2 DEMO ANALYZER <small>本地 · 离线优先</small></div>
-  <div class="bar-right"><span id="ver" class="muted">awpy engine</span></div>
-</header>
+<main class="upload-wrap hero">
+  <header class="hero-head">
+    <h1 class="hero-title">CS2 <em>DEMO</em> ANALYZER</h1>
+    <p class="hero-sub">纯本地赛事级复盘工具</p>
+  </header>
 
-<main class="upload-wrap">
+  <section class="mode-cards" id="modeCards">
+    <button type="button" class="mode-card active" data-mode="pro">
+      <span class="mc-icon">🏆</span>
+      <b>职业比赛</b>
+      <span class="mc-desc">匹配选手资料与定妆照</span>
+    </button>
+    <button type="button" class="mode-card" data-mode="self">
+      <span class="mc-icon">🎯</span>
+      <b>我的对局</b>
+      <span class="mc-desc">多一条针对你本人的建议</span>
+    </button>
+  </section>
+
   <section class="drop-card" id="dropCard">
     <div class="drop-inner">
       <div class="big-icon">⇪</div>
-      <h1>把 .dem 拖进来</h1>
-      <p class="muted">支持 CS2（Source 2）demo；文件不会上传到任何服务器，只在本机解析。</p>
-      <button class="ghost" id="pickBtn">选择文件</button>
+      <p class="drop-main">拖拽 .dem 文件到此处</p>
+      <p class="drop-sub">文件不上传服务器</p>
+      <button class="ghost" id="pickBtn" type="button">选择文件</button>
       <input type="file" id="fileInput" accept=".dem" hidden>
       <div id="picked" class="picked" hidden></div>
     </div>
   </section>
 
-  <section class="opt-card">
-    <h2>或粘贴链接</h2>
-    <div class="link-row">
-      <input id="linkInput" placeholder=".dem / .zip 直链、HLTV 比赛页、steam:// 官匹链接" spellcheck="false">
-      <button class="ghost" id="linkBtn">解析链接</button>
-    </div>
-    <p class="hint" id="linkHint">steam:// 链接只在本机识别，不会发往服务器；5E / 完美需要先手动下载。</p>
-    <div class="steam-panel" id="steamPanel" hidden>
-      <p class="steam-line">已识别为 Steam 官匹对局。<span class="muted">对局 ID：<b id="steamMatchId">—</b></span></p>
-      <p class="steam-line" id="steamExplain">国服官匹无法通过网页唤起 Steam 下载。若为国服对局，请让好友直接发送本地 <code>.dem</code> 文件，拖到上方上传区解析即可。</p>
-      <p class="steam-tip" id="steamTip">💡 如果你玩的是 5E / 完美 / Faceit，可以直接粘贴对局网页链接，无需启动游戏。<span class="muted">（需要平台提供公开可下载的 demo；带登录限制的会提示你手动下载）</span></p>
-    </div>
+  <section class="self-box" id="selfBox" hidden>
+    <label class="field">
+      <span>你的昵称或 SteamID64（留空则自动挑本局表现最弱的一位）</span>
+      <input type="text" id="myId" placeholder="例如 m0NESY 或 76561198074762801" spellcheck="false">
+    </label>
   </section>
 
-  <section class="opt-card">
-    <h2>1. 这是什么对局</h2>
-    <div class="modes">
-      <label class="mode">
-        <input type="radio" name="mode" value="pro" checked>
-        <div><b>职业比赛</b><span class="muted">按昵称匹配选手定妆照 / Steam 头像</span></div>
-      </label>
-      <label class="mode">
-        <input type="radio" name="mode" value="self">
-        <div><b>我的对局</b><span class="muted">多一条针对你本人的提升建议</span></div>
-      </label>
-    </div>
+  <button class="primary big" id="startBtn" disabled>开始解析</button>
 
-    <div id="selfBox" class="self-box" hidden>
-      <label class="field">
-        <span>你的昵称或 SteamID64（留空则自动挑本局表现最弱的一位）</span>
-        <input type="text" id="myId" placeholder="例如 m0NESY 或 76561198074762801" spellcheck="false">
-      </label>
-    </div>
-  </section>
+  <div id="progressBox" class="progress-box" hidden>
+    <div class="progress"><i id="progressBar"></i></div>
+    <div class="progress-text"><span id="stage">准备中…</span><span id="pct">0%</span></div>
+  </div>
+  <p id="err" class="err" hidden></p>
 
-  <section class="opt-card">
-    <h2>2. 开始</h2>
-    <button class="primary" id="startBtn" disabled>开始解析</button>
-    <div id="progressBox" class="progress-box" hidden>
-      <div class="progress"><i id="progressBar"></i></div>
-      <div class="progress-text"><span id="stage">准备中…</span><span id="pct">0%</span></div>
-    </div>
-    <p id="err" class="err" hidden></p>
-  </section>
-
-  <footer class="foot muted">
-    首次运行由 start.bat 自动装依赖（awpy 2.0.1 需要 Python 3.11+）。解析一场职业 demo 约几十秒。
-  </footer>
+  <footer class="foot muted">Version 1.0.17 · Powered by awpy</footer>
+  <span id="ver" hidden></span>
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/app.js?v=36"></script>
+<script src="/static/app.js?v=59"></script>
 </body>
 </html>

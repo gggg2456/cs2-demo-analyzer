@@ -224,6 +224,13 @@ def asset_files(name):
 
 
 # ------------------------------------------------------------------ api
+def _app_version():
+    try:
+        return (paths.RES / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "dev"
+
+
 @app.get("/api/health")
 def health():
     try:
@@ -231,8 +238,8 @@ def health():
         ver = getattr(awpy, "__version__", "?")
     except Exception:
         ver = "missing"
-    return jsonify({"ok": True, "awpy": f"awpy {ver}", "engine": "awpy + polars",
-                    "maps": sorted(MAPS.keys())})
+    return jsonify({"ok": True, "version": _app_version(), "awpy": f"awpy {ver}",
+                    "engine": "awpy + polars", "maps": sorted(MAPS.keys())})
 
 
 @app.post("/api/upload")
@@ -266,177 +273,6 @@ def upload():
 
 
 ALLOW_LOCAL = os.environ.get("ROUNDLAB_ALLOW_LOCAL") == "1"
-BLOCKED_HOSTS = ("5eplay", "wanmei", "perfectworld", "pwesports", "5e.cn")
-MAX_DOWNLOAD = 2 * 1024 ** 3
-DEMO_MAGIC = b"PBDEMS2"
-UA_DL = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) CS2DemoAnalyzer/1.0"}
-
-
-def _host_public(host):
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except socket.gaierror:
-        return False, "域名解析失败"
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
-            if ALLOW_LOCAL:
-                return True, ""
-            return False, "内网地址被拒绝（需要 ROUNDLAB_ALLOW_LOCAL=1 才允许）"
-    return True, ""
-
-
-def _download(url, dest, limit=MAX_DOWNLOAD, timeout=(15, 300)):
-    from urllib.parse import urlsplit as _split
-    host = _split(url).hostname or ""
-    ok, why = _host_public(host)
-    if not ok:
-        raise ValueError(why)
-    total = 0
-    hasher = hashlib.sha1()
-    with requests.get(url, headers=UA_DL, stream=True, timeout=timeout, allow_redirects=True) as r:
-        r.raise_for_status()
-        ctype = (r.headers.get("Content-Type") or "").lower()
-        if "text/html" in ctype:
-            raise ValueError("这个地址返回的是网页而不是文件（可能需要登录）")
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        with tmp.open("wb") as fh:
-            for chunk in r.iter_content(1024 * 256):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > limit:
-                    tmp.unlink(missing_ok=True)
-                    raise ValueError("文件超过 2 GB 上限")
-                hasher.update(chunk)
-                fh.write(chunk)
-        tmp.replace(dest)
-    return dest, hasher.hexdigest()[:16], total
-
-
-def _extract_zip_demo(archive: Path, outdir: Path):
-    """Largest .dem member, path-traversal safe, 4 GB uncompressed cap."""
-    best = None
-    with zipfile.ZipFile(archive) as zf:
-        for info in zf.infolist():
-            name = info.filename.replace("\\", "/")
-            if not name.lower().endswith(".dem") or ".." in name.split("/"):
-                continue
-            if best is None or info.file_size > best.file_size:
-                best = info
-        if best is None:
-            raise ValueError("压缩包里没有 .dem 文件")
-        if best.file_size > 4 * 1024 ** 3:
-            raise ValueError("压缩包里的 demo 超过 4 GB")
-        target = outdir / "unzipped.dem"
-        with zf.open(best) as src, target.open("wb") as dst:
-            shutil.copyfileobj(src, dst, 1024 * 1024)
-    return target
-
-
-def _hltv_candidates(html):
-    """Pull /download/demo/<id> and direct .dem/.zip links out of an HTML page."""
-    cands = []
-    for m in re.finditer(r"/download/demo/(\d+)", html or ""):
-        cands.append(f"https://www.hltv.org/download/demo/{m.group(1)}")
-    for m in re.finditer(r"https?://[^\s\"'<>]+?\.(?:dem|zip)(?:\?[^\s\"'<>]*)?", html or "", re.I):
-        u = m.group(0)
-        if u not in cands:
-            cands.append(u)
-    return list(dict.fromkeys(cands))
-
-
-def _prepare_and_parse(run_id, url, mode, my_id):
-    def say(stage, pct, **kw):
-        set_job(run_id, stage=stage, progress=pct, **kw)
-
-    try:
-        say("解析链接", 6)
-        parts = urlsplit(url)
-        host = (parts.hostname or "").lower()
-        if any(k in host for k in BLOCKED_HOSTS):
-            raise ValueError("该平台有登录防盗链限制，请前往网页点击下载后，手动拖入 .dem")
-        if parts.scheme not in ("http", "https"):
-            raise ValueError("只接受 http/https 链接")
-
-        candidates = [url]
-        if host.endswith("hltv.org") or parts.path in ("", "/"):
-            say("读取页面", 12)
-            try:
-                page = requests.get(url, headers=UA_DL, timeout=20)
-                html = page.text or ""
-            except Exception as exc:
-                raise ValueError(f"页面读取失败：{type(exc).__name__}")
-            found = _hltv_candidates(html)
-            if not found:
-                raise ValueError("页面里没有找到公开的 demo 下载链接（可能需要登录或该比赛不提供 demo）")
-            candidates = found
-
-        last_error = None
-        for cand in candidates[:3]:
-            try:
-                if cand.lower().endswith(".rar"):
-                    raise ValueError("服务器没有 RAR 解压器：请在本机解压出 .dem 后拖入，或改用 .zip / .dem 直链")
-                say("下载中", 26)
-                suffix = ".zip" if cand.lower().endswith(".zip") else ".dem"
-                raw = UPLOADS / f"dl-{run_id}{suffix}"
-                _, sha, size = _download(cand, raw)
-                say(f"下载完成（{size / 1048576:.0f} MB）", 46)
-
-                if suffix == ".zip":
-                    say("解压中", 52)
-                    demo_path = _extract_zip_demo(raw, UPLOADS)
-                    raw.unlink(missing_ok=True)
-                else:
-                    demo_path = raw
-                with demo_path.open("rb") as fh:
-                    if fh.read(7) != DEMO_MAGIC:
-                        demo_path.unlink(missing_ok=True)
-                        raise ValueError("下载到的文件不是 CS2 demo（文件头不匹配）")
-                final = UPLOADS / f"{sha}.dem"
-                if demo_path != final:
-                    demo_path.replace(final)
-
-                say("开始解析", 58)
-                replay, summary = parse_demo(final, RUNS / run_id, MAPS, mode, my_id,
-                                                   lambda stage, pct: say(stage, 55 + int(pct * 0.45)))
-                set_job(run_id, status="done", stage="完成", progress=100,
-                        map=replay["map"], summary=summary, rounds=replay["meta"]["roundCount"])
-                return
-            except ValueError as exc:
-                last_error = exc
-                continue
-            except Exception as exc:
-                last_error = ValueError(f"下载或解压失败：{type(exc).__name__}: {exc}")
-                continue
-        raise last_error or ValueError("链接里没有可用的 demo")
-    except Exception as exc:
-        set_job(run_id, status="error", stage="失败", error=str(exc), progress=0)
-
-
-@app.post("/api/upload-url")
-def upload_url():
-    body = request.get_json(force=True, silent=True) or {}
-    url = (body.get("url") or "").strip()
-    mode = (body.get("mode") or "pro").strip()
-    my_id = (body.get("my_id") or "").strip()
-    if not url:
-        return jsonify({"error": "缺少链接"}), 400
-    if url.lower().startswith("steam://"):
-        return jsonify({"error": "steam:// 链接应由页面本地处理，不需要发给服务器"}), 400
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        return jsonify({"error": "只接受 http(s):// 的链接"}), 400
-    host = parts.hostname.lower()
-    if any(k in host for k in BLOCKED_HOSTS):
-        return jsonify({"error": "该平台有登录防盗链限制，请前往网页点击下载后，手动拖入 .dem 文件"}), 400
-
-    run_id = hashlib.sha1(f"{url}|{time.time()}".encode()).hexdigest()[:16]
-    set_job(run_id, status="parsing", stage="排队中", progress=2, source="url")
-    threading.Thread(target=_prepare_and_parse, args=(run_id, url, mode, my_id), daemon=True).start()
-    return jsonify({"runId": run_id, "status": "parsing", "source": "url"}), 202
-
-
 @app.get("/api/job/<run_id>")
 def job_state(run_id):
     j = job(run_id)
@@ -686,6 +522,9 @@ def _open_browser():
 
 @app.errorhandler(Exception)
 def _log_unhandled(exc):
+    from werkzeug.exceptions import HTTPException
+    if isinstance(exc, HTTPException):
+        return exc                      # keep 404/405/etc. intact
     log.exception("unhandled error: %s %s", request.method, request.path)
     return jsonify({"error": type(exc).__name__}), 500
 
