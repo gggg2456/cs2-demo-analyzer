@@ -207,6 +207,24 @@ function applyTeamSides() {
   if (barT) { barT.classList.toggle("t", sideA === "T"); barT.classList.toggle("ct", sideA === "CT"); }
   if (barC) { barC.classList.toggle("t", sideB === "T"); barC.classList.toggle("ct", sideB === "CT"); }
 }
+function renderMapNotice() {
+  const el = $("mapNotice");
+  if (!el) return;
+  const r = state.replay || {};
+  if (r.mapSupported === false) {
+    el.hidden = false;
+    el.textContent = `暂不支持该地图的雷达显示（${(r.map || "unknown").replace(/^de_/, "")}）：右侧 K/D、ADR 与 AI 分析仍可正常使用`;
+    return;
+  }
+  if (r.nukeLayered) {
+    el.hidden = false;
+    el.textContent = "Nuke：上下两层压缩在同一张雷达图上，当前为平面投影";
+    return;
+  }
+  el.hidden = true;
+  el.textContent = "";
+}
+
 function renderScoreboard() {
   const sc = liveScore();
   applyTeamSides();
@@ -1606,6 +1624,7 @@ function drawPath() {
   if (clockEl) clockEl.textContent = `${state.pathT.toFixed(1)}s`;
   updateDynamicStats();
   renderScoreboard();
+  renderMapNotice();
   renderKillFeed();
   renderWeaponFate();
   renderSpecialTitles();

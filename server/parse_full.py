@@ -797,6 +797,8 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
         "runId": run_dir.name, "map": game_map, "mode": mode, "myId": my_id,
         "awpy": "2.0.1", "tickRate": rate,
         "frameSchema": 2, "weaponTable": weapon_names,
+        "mapSupported": bool(meta),
+        "nukeLayered": game_map == "de_nuke",
         "radar": ({"image": meta["image"], "size": meta.get("size", 1024),
                    "scale": meta.get("scale"),
                    "landmarks": meta.get("landmarks", {})} if meta else None),
