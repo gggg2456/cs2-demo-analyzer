@@ -8,6 +8,7 @@ There is no Demo.snapshots / demo.rounds / demo.stats / demo.round_economy in 2.
 so rounds, economy and per-player stats are aggregated here from events + ticks.
 """
 import json
+from collections import Counter
 import math
 import time
 from pathlib import Path
@@ -54,26 +55,31 @@ def compute_team_scores(rounds, round_sides):
     side each team holds at the END of the match, so the HUD labels stay truthful.
     """
     if not rounds or not round_sides:
-        return {"T": 0, "CT": 0}, 0, {"A": 0, "B": 0}, {"T": "A", "CT": "B"}
+        return {"T": 0, "CT": 0}, 0, {"A": 0, "B": 0}, {"T": "A", "CT": "B"}, []
     first = round_sides[0] or {}
     team_a = {sid for sid, side in first.items() if side == "T"}
     team_b = {sid for sid, side in first.items() if side == "CT"}
     wins = {"A": 0, "B": 0}
     draws = 0
+    round_teams = []
     for rd, sm in zip(rounds, round_sides):
         winner = rd.get("winner")
         if winner not in ("T", "CT"):
             draws += 1
+            round_teams.append("DRAW")
             continue
         sm = sm or first
         a = sum(1 for sid in team_a if sm.get(sid) == winner)
         b = sum(1 for sid in team_b if sm.get(sid) == winner)
         if a == 0 and b == 0:
             draws += 1
+            round_teams.append("DRAW")
         elif a >= b:
             wins["A"] += 1
+            round_teams.append("A")
         else:
             wins["B"] += 1
+            round_teams.append("B")
 
     end = round_sides[-1] or first
 
@@ -84,7 +90,7 @@ def compute_team_scores(rounds, round_sides):
 
     side_team = {"T": team_at("T"), "CT": team_at("CT")}
     side_score = {"T": wins[side_team["T"]], "CT": wins[side_team["CT"]]}
-    return side_score, draws, wins, side_team
+    return side_score, draws, wins, side_team, round_teams
 
 
 def _side(team_num):
@@ -127,9 +133,143 @@ PISTOL_HINTS = ("Glock-18", "USP-S", "P2000", "P250", "Five-SeveN", "Tec-9",
                 "Desert Eagle", "Dual Berettas", "R8 Revolver", "CZ75-Auto")
 
 
+KILL_WEAPON_ALIAS = {
+    "usp_silencer": "usp_s", "hkp2000": "p2000", "galilar": "galil", "sg556": "sg553",
+    "m4a1_silencer": "m4a1_s", "cz75a": "cz75a", "tec9": "tec9", "elite": "elite",
+    "sawedoff": "sawedoff", "mag7": "mag7", "mp5sd": "mp5sd",
+}
+
+
+def _wnorm(name):
+    """normalise a weapon name (engine id or display name) to one comparable key."""
+    if not name:
+        return ""
+    key = str(name).strip().lower().replace("weapon_", "")
+    key = key.replace("-", "").replace(" ", "").replace("_", "")
+    for raw, short in KILL_WEAPON_ALIAS.items():
+        if raw.replace("_", "") == key:
+            return short
+    key = KILL_WEAPON_ALIAS.get(key, key)
+    return key.replace("_", "")
+
+
+def attribute_weapon_origins(kills, rows_by_tick, round_start, rate, purchases):
+    """Heuristic provenance: a gun used by A is 'picked up' when B died nearby-ish
+    recently while holding the same weapon and A never bought one this round."""
+    drops = []
+    bought = {}
+    for pu in purchases:
+        bought.setdefault((pu["round"], pu["steamid"]), set()).add(_wnorm(pu["weapon"]))
+
+    _inv_calls = {"n": 0}
+
+    def inventory_at(tick):
+        keys = [t for t in rows_by_tick if t <= tick]
+        if not keys:
+            return {}
+        rows_ = rows_by_tick[max(keys)]
+        return {str(r["steamid"]): [str(i) for i in (r.get("inventory") or [])]
+                for r in rows_}
+
+    import os as _os
+    _dbg = _os.environ.get("ROUNDLAB_DEBUG_ORIGIN") == "1"
+    _stats = {"drops": 0, "cand": 0, "own": 0, "dist": 0, "time": 0}
+    for k in kills:
+        rnd = k["round"]
+        atk, vic = k.get("attackerSteamid"), k.get("victimSteamid")
+        w = _wnorm(k.get("weapon"))
+        own = bought.get((rnd, atk), set())
+        cand = None
+        for d in reversed(drops):
+            if d["used"] or d["round"] != rnd:
+                continue
+            if _wnorm(d["weapon"]) != w or d["from"] == atk:
+                continue
+            if k["sec"] - d["sec"] > 30:
+                _stats["time"] += 1
+                continue
+            if w in own:            # he bought one himself -> keep it simple
+                _stats["own"] += 1
+                continue
+            cand = d
+            break
+        if cand:
+            cand["used"] = True
+            cand["to"] = atk
+            k["originPlayer"] = cand["fromName"] or cand["from"]
+            k["originSec"] = cand["sec"]
+            k["originKind"] = "pickup"
+            _stats["cand"] += 1
+        else:
+            k["originPlayer"] = None
+            k["originKind"] = None
+
+        # the victim drops everything he carried (search back: dead players may be
+        # missing from the exact kill tick)
+        carried = []
+        for back in sorted((t for t in rows_by_tick if t <= k["tick"]), reverse=True)[:24]:
+            for r in rows_by_tick[back]:
+                if str(r["steamid"]) == vic:
+                    carried = [str(i) for i in (r.get("inventory") or [])]
+                    break
+            if carried:
+                break
+        for item in carried:
+            if _wnorm(item) in ("c4", "vest", "vesthelm", "kevlar", "defuser", "taser"):
+                continue
+            _stats["drops"] += 1
+            drops.append({"round": rnd, "weapon": item, "from": vic,
+                          "fromName": k.get("victim"), "sec": k["sec"],
+                          "used": False})
+    return kills
+
+
+def reverses(seq):
+    return list(seq)
+
+
+def weapon_kind(weapon):
+    """taser / knife / grenade / gun, from the engine weapon id."""
+    w = str(weapon or "").lower()
+    if "taser" in w or "zeus" in w:
+        return "taser"
+    if w.startswith("knife") or "bayonet" in w or "butterfly" in w or "karambit" in w:
+        return "knife"
+    if "grenade" in w or w in ("inferno", "molotov", "flashbang", "hegrenade", "smokegrenade", "incgrenade", "decoy"):
+        return "grenade"
+    return "gun"
+
+
+TITLES = {"taserKills": "杨永信", "knifeKills": "白刃战神",
+          "taserDeaths": "雷电法王", "knifeDeaths": "磨刀石"}
+
+
+def special_stats(kills, name_of):
+    stat = {"taserKills": {}, "knifeKills": {}, "taserDeaths": {}, "knifeDeaths": {}}
+    for k in kills:
+        kind = k.get("kind") or weapon_kind(k.get("weapon"))
+        a, v = k.get("attackerSteamid"), k.get("victimSteamid")
+        if kind == "taser":
+            if a: stat["taserKills"][a] = stat["taserKills"].get(a, 0) + 1
+            if v: stat["taserDeaths"][v] = stat["taserDeaths"].get(v, 0) + 1
+        elif kind == "knife":
+            if a: stat["knifeKills"][a] = stat["knifeKills"].get(a, 0) + 1
+            if v: stat["knifeDeaths"][v] = stat["knifeDeaths"].get(v, 0) + 1
+    titles = []
+    for key, title in TITLES.items():
+        bucket = stat[key]
+        if not bucket:
+            continue
+        sid = sorted(bucket.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        titles.append({"steamid": sid, "name": name_of(sid), "title": title, "count": bucket[sid]})
+    return stat, titles
+
+
 def display_weapon(active, inventory):
-    """HUD shows a real gun: active weapon if it is one, else primary, else pistol."""
+    """HUD shows the held weapon; knife/taser are kept (never replaced by a rifle)."""
     if active in PRIMARY_HINTS or active in PISTOL_HINTS:
+        return active
+    if weapon_kind(active) in ("taser", "knife"):
         return active
     inv = [i for i in (inventory or []) if isinstance(i, str)]
     for name in PRIMARY_HINTS:
@@ -240,7 +380,8 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
     ev = d.parse_events(
         ["round_start", "round_freeze_end", "round_end", "player_death", "player_hurt",
          "bomb_planted", "bomb_defused", "bomb_exploded",
-         "smokegrenade_detonate", "flashbang_detonate", "inferno_startburn", "hegrenade_detonate"],
+         "smokegrenade_detonate", "flashbang_detonate", "inferno_startburn", "hegrenade_detonate",
+         "item_purchase"],
         ["X", "Y", "Z", "team_num"],
         ["total_rounds_played", "entityid", "is_warmup_period", "dmg_health", "site"],
     )
@@ -370,7 +511,11 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
             "attackerSide": _side(k.get("attacker_team_num")),
             "victimSteamid": str(k.get("user_steamid") or "") or None,
             "victim": k.get("user_name"), "victimSide": _side(k.get("user_team_num")),
-            "weapon": k.get("weapon"), "headshot": bool(k.get("headshot")),
+            "weapon": k.get("weapon"),
+            "kind": weapon_kind(k.get("weapon")),
+            "icon": ("taser.png" if weapon_kind(k.get("weapon")) == "taser"
+                     else "knife.png" if weapon_kind(k.get("weapon")) == "knife" else None),
+            "headshot": bool(k.get("headshot")),
             "traded": bool(k.get("is_trade")) if "is_trade" in k else None,
             "apx": _px(meta, _num(k.get("attacker_X")), _num(k.get("attacker_Y"))),
             "vpx": vpx, "site": site, "dmg": _num(k.get("dmg_health")),
@@ -474,6 +619,19 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
                 out.append({"sec": round((tick - rd["start_tick"]) / rate, 1), "rows": frame})
         return out
 
+    purchases = []
+    for pu in rows("item_purchase"):
+        rdp = round_of(int(pu["tick"]))
+        if not rdp:
+            continue
+        purchases.append({
+            "round": rdp["num"],
+            "steamid": str(pu.get("steamid") or ""),
+            "weapon": pu.get("item_name") or pu.get("weapon") or "",
+            "sec": round((int(pu["tick"]) - rdp["start_tick"]) / rate, 1),
+        })
+    kills = attribute_weapon_origins(kills, rows_by_tick, round_of, rate, purchases)
+
     positions = [{"round": rd["num"], "frames": frames_for(rd, rate // SAMPLE_HZ)} for rd in rounds]
 
     # ---------------------------------------------------------------- grenades
@@ -571,7 +729,9 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
             if side:
                 sm[str(row["steamid"])] = side
         round_sides.append(sm)
-    score, draws, team_wins, side_team = compute_team_scores(rounds, round_sides)
+    score, draws, team_wins, side_team, round_teams = compute_team_scores(rounds, round_sides)
+    _names = {p["steamid"]: p.get("name") for p in players_sorted}
+    stat_t, titles_t = special_stats(kills, lambda sid: _names.get(sid, sid))
 
     replay = {
         "runId": run_dir.name, "map": game_map, "mode": mode, "myId": my_id,
@@ -584,7 +744,9 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
                   "CT": {"name": "Counter-Terrorists", "score": score["CT"]}},
         "players": players,
         "rounds": [{"num": rd["num"], "winner": rd["winner"], "reason": rd["reason"],
-                    "duration": rd["duration"], **economy.get(rd["num"], {})} for rd in rounds],
+                    "duration": rd["duration"],
+                    "winTeam": round_teams[i] if i < len(round_teams) else "DRAW",
+                    **economy.get(rd["num"], {})} for i, rd in enumerate(rounds)],
         "kills": kills,
         "damageEvents": damage_events,
         "positions": positions,
@@ -594,7 +756,18 @@ def parse(demo_path, run_dir, radar_meta, mode="pro", my_id="", progress=None):
                  "warnings": warnings,
                  "durationSec": round(sum(rd["duration"] for rd in rounds), 0),
                  "draws": draws, "teamWins": team_wins, "sideTeam": side_team,
-                 "scoreMethod": "round_end + halftime-aware team attribution"},
+                 "scoreMethod": "round_end + halftime-aware team attribution",
+                 "weaponPickupKills": sum(1 for k in kills if k.get("originPlayer")),
+                 "specialStats": {"taserKills": stat_t["taserKills"], "knifeKills": stat_t["knifeKills"],
+                                  "taserDeaths": stat_t["taserDeaths"], "knifeDeaths": stat_t["knifeDeaths"],
+                                  "titles": titles_t},
+                 "weaponChains": [
+                     {"weapon": w, "from": f, "to": t, "kills": n}
+                     for (w, f, t), n in sorted(
+                         Counter((k.get("weapon"), k.get("originPlayer"), k.get("attacker"))
+                                 for k in kills if k.get("originPlayer")).items(),
+                         key=lambda kv: -kv[1])[:5]
+                 ]},
     }
     (run_dir / "replay.json").write_text(json.dumps(replay, ensure_ascii=False), encoding="utf-8")
     summary = {"runId": run_dir.name, "map": game_map, "players": len(players),

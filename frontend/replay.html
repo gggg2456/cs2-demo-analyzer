@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=23">
 </head>
 <body class="hud-page">
 
@@ -157,6 +157,13 @@
         <p id="liveText">拖动时间轴或选回合，这里会实时点评。</p>
       </div>
       <div class="findings" id="aiFindings"></div>
+      <div class="killfeed-wrap">
+        <div class="kf-title">本回合击杀 <span class="muted" id="killFeedHint"></span></div>
+        <div class="killfeed" id="killFeed"></div>
+        <div class="kf-title" id="weaponFateTitle" hidden>武器去向 <span class="muted">（本场捡枪链路）</span></div>
+        <div class="weapon-fate" id="weaponFate" hidden></div>
+        <div class="special-titles" id="specialTitles" hidden></div>
+      </div>
       <div class="story" id="coachStory">
         <div class="story-head">
           <span class="story-tag">恩怨情仇</span>

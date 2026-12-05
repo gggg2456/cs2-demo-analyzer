@@ -149,6 +149,54 @@ function applyTeamBadge(side) {
   setTimeout(() => { if (!img.complete || !img.naturalWidth) reset(); }, 2500);
 }
 
+
+/* live scoreboard: only rounds already played up to the current timeline point */
+function liveScore() {
+  const r = state.replay;
+  const rounds = r.rounds || [];
+  const cur = state.pathRound || state.currentRound || 1;
+  const sideTeam = r.meta?.sideTeam || {};
+  const detail = state.pathDetail;
+  const curDur = (detail && detail.round === cur)
+    ? (detail.duration || 0)
+    : (rounds.find((x) => x.num === cur)?.duration || 0);
+  const curDone = (state.pathT || 0) >= Math.max(0, curDur - 0.15);
+  const base = { T: 0, CT: 0 };
+  if (!sideTeam.T) {
+    // very old cache without team attribution: fall back to the final numbers
+    return { T: r.teams?.T?.score ?? 0, CT: r.teams?.CT?.score ?? 0, cur, done: curDone, fallback: true };
+  }
+  rounds.forEach((rd) => {
+    if (rd.num > cur) return;
+    if (rd.num === cur && !curDone) return;
+    const t = rd.winTeam;
+    if (t === "DRAW" || !t) return;
+    if (t === sideTeam.T) base.T += 1;
+    else if (t === sideTeam.CT) base.CT += 1;
+  });
+  return { T: base.T, CT: base.CT, cur, done: curDone, fallback: false };
+}
+
+function renderScoreboard() {
+  const sc = liveScore();
+  const sT = $("scoreT"), sCT = $("scoreCT");
+  if (sT) sT.textContent = String(sc.T);
+  if (sCT) sCT.textContent = String(sc.CT);
+  const hr = $("hudRound");
+  if (hr) hr.textContent = `ROUND ${sc.cur}`;
+  const hc = $("hudClock");
+  if (hc) {
+    hc.textContent = `${sc.T} : ${sc.CT}`;
+    hc.title = `截至第 ${sc.cur} 回合${sc.done ? "（已结束）" : "（进行中）"}的比分`;
+  }
+  const hrounds = $("hudRounds");
+  if (hrounds) {
+    const total = state.replay.meta?.roundCount ?? 0;
+    const t = (state.pathT || 0).toFixed(1);
+    hrounds.textContent = `第 ${sc.cur}/${total} 回合 · ${t}s · ${state.replay.tickRate ?? "?"} tick`;
+  }
+}
+
 function renderHeader() {
   const r = state.replay;
   const tTeam = r.teams?.T || {};
@@ -158,19 +206,9 @@ function renderHeader() {
   const inf = r.teamInference || {};
   $("teamTSide").textContent = inf.T ? `推断 ${inf.T.votes}/5 人命中` : "terrorist";
   $("teamCTSide").textContent = inf.CT ? `推断 ${inf.CT.votes}/5 人命中` : "counter-terrorist";
-  $("scoreT").textContent = r.teams?.T?.score ?? 0;
-  $("scoreCT").textContent = r.teams?.CT?.score ?? 0;
-  $("hudRound").textContent = `ROUND ${r.meta?.roundCount ?? 0}`;
+  renderScoreboard();
   $("hudMap").textContent = (r.map || "").replace(/^de_/, "").toUpperCase();
-  const sT = r.teams?.T?.score ?? 0;
-  const sCT = r.teams?.CT?.score ?? 0;
-  const draws = r.meta?.draws ?? 0;
-  const ended = r.meta?.roundCount ?? 0;
-  const drawLabel = sT === sCT ? ` · 平局${draws ? ` (${draws} 回合打平)` : ""}` : "";
-  $("hudRounds").textContent =
-    `${ended} 回合 · ${r.meta?.durationSec ?? 0}s · ${r.tickRate ?? "?"} tick${drawLabel}`;
-  $("hudClock").textContent = `${sT} : ${sCT}`;
-  $("hudClock").title = "比分按战队归属统计（半场换边不会算反）；平局回合单独计数";
+  renderScoreboard();
   applyTeamBadge("T");
   applyTeamBadge("CT");
 }
@@ -417,6 +455,16 @@ function updateDynamicStats(force = false) {
       const wname = (state.replay.weaponTable || [])[(fr.weaponIdx || 1) - 1] || "";
       if (imgEl && imgEl.dataset.w !== wname) {
         imgEl.dataset.w = wname;
+        const wl = String(wname).toLowerCase();
+        if (wl.includes("taser") || wl.includes("zeus") || wl.startsWith("knife")) {
+          imgEl.hidden = true;
+          imgEl.removeAttribute("src");
+          if (fbEl) {
+            fbEl.textContent = wl.includes("taser") || wl.includes("zeus") ? "⚡" : "🔪";
+            fbEl.hidden = false;
+          }
+          return;
+        }
         const slug = WEAPON_ICON[wname];
         const shortName = (wname || "?").replace(/^weapon_/, "").slice(0, 6).toUpperCase();
         if (slug) {
@@ -1047,7 +1095,7 @@ function renderGrenades() {
       host.querySelectorAll(".chip.active").forEach((c) => c.classList.remove("active"));
       chip.classList.add("active");
       const card = [...document.querySelectorAll(".pcard")].find(
-        (c) => c.querySelector(".who b")?.textContent === g.thrower);
+        (c) => c.querySelector(".pc-name")?.textContent === g.thrower);
       if (card) {
         card.classList.remove("flash");
         void card.offsetWidth;
@@ -1446,13 +1494,68 @@ function drawPath() {
   if (state.pathView !== "nade") {
     drawTrailLayer(ctx, frames, idx, pathIndices());
   }
+  // special kills (taser / knife): halo at the victim + styled kill line
+  (d.kills || []).forEach((k) => {
+    const kind = k.kind || killKind(k);
+    if (kind === "gun" || !k.vpx || k.sec > state.pathT + 0.001) return;
+    const age = Math.max(0, state.pathT - k.sec);
+    const fade = Math.max(0.25, 1 - age / 25);
+    const [x, y] = k.vpx;
+    if (kind === "taser") {
+      ctx.globalAlpha = fade;
+      ctx.strokeStyle = "#ffd60a"; ctx.lineWidth = 2;
+      for (let ring = 0; ring < 2; ring++) {
+        ctx.beginPath(); ctx.arc(x, y, 16 + ring * 9, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const a = (Math.PI / 2) * i + 0.5;
+        ctx.moveTo(x + Math.cos(a) * 10, y + Math.sin(a) * 10);
+        ctx.lineTo(x + Math.cos(a) * 26, y + Math.sin(a) * 26);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.globalAlpha = fade;
+      ctx.strokeStyle = "#ff3b30"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, 22, -0.9, 0.9); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 22, Math.PI - 0.9, Math.PI + 0.9); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  });
   if (state.pathView === "all") {
     (d.kills || []).forEach((k) => {
       const age = state.pathT - k.sec;
       if (age < 0 || age > 1.2 || !k.apx || !k.vpx) return;
-      ctx.strokeStyle = `rgba(226,86,77,${1 - age / 1.2})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(k.apx[0], k.apx[1]); ctx.lineTo(k.vpx[0], k.vpx[1]); ctx.stroke();
+      const kind = k.kind || killKind(k);
+      if (kind === "taser") {
+        // zig-zag lightning
+        ctx.strokeStyle = `rgba(255,214,10,${1 - age / 1.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        const [x1, y1] = k.apx, [x2, y2] = k.vpx;
+        const segs = 5;
+        for (let i = 0; i <= segs; i++) {
+          const p = i / segs;
+          const bx = x1 + (x2 - x1) * p, by = y1 + (y2 - y1) * p;
+          const off = i === 0 || i === segs ? 0 : (i % 2 ? 7 : -7);
+          const nx = -(y2 - y1), ny = x2 - x1;
+          const len = Math.hypot(nx, ny) || 1;
+          const px = bx + (nx / len) * off, py = by + (ny / len) * off;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      } else if (kind === "knife") {
+        const [x1, y1] = k.apx, [x2, y2] = k.vpx;
+        const mx = x1 + (x2 - x1) * 0.6, my = y1 + (y2 - y1) * 0.6;
+        ctx.strokeStyle = `rgba(255,59,48,${1 - age / 1.2})`;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(mx, my); ctx.stroke();
+      } else {
+        ctx.strokeStyle = `rgba(226,86,77,${1 - age / 1.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(k.apx[0], k.apx[1]); ctx.lineTo(k.vpx[0], k.vpx[1]); ctx.stroke();
+      }
     });
   }
   (d.plants || []).forEach((pl) => {
@@ -1473,12 +1576,115 @@ function drawPath() {
   }
   if (clockEl) clockEl.textContent = `${state.pathT.toFixed(1)}s`;
   updateDynamicStats();
+  renderScoreboard();
+  renderKillFeed();
+  renderWeaponFate();
+  renderSpecialTitles();
   renderDebugBar();
   renderViewBar();
   renderGrenades();
   scheduleLive();
 }
 
+
+
+/* ---------------- kill feed with weapon provenance ("查枪籍") ---------------- */
+const KILL_WEAPON_LABEL = {
+  ak47: "AK-47", m4a1: "M4A4", m4a1_silencer: "M4A1-S", awp: "AWP", ssg08: "SSG 08",
+  galilar: "Galil AR", famas: "FAMAS", aug: "AUG", sg556: "SG 553", g3sg1: "G3SG1",
+  scar20: "SCAR-20", mac10: "MAC-10", mp9: "MP9", mp7: "MP7", mp5sd: "MP5-SD",
+  ump45: "UMP-45", p90: "P90", bizon: "PP-Bizon", glock: "Glock-18", usp_silencer: "USP-S",
+  hkp2000: "P2000", p250: "P250", fiveseven: "Five-SeveN", tec9: "Tec-9",
+  deagle: "Desert Eagle", elite: "Dual Berettas", revolver: "R8 Revolver", cz75a: "CZ75-Auto",
+  nova: "Nova", xm1014: "XM1014", mag7: "MAG-7", sawedoff: "Sawed-Off", m249: "M249",
+  negev: "Negev", hegrenade: "手雷", inferno: "燃烧弹", molotov: "燃烧弹",
+  flashbang: "闪光弹", smokegrenade: "烟雾弹", knife: "刀", knife_t: "刀",
+  taser: "电击枪", zeus: "电击枪", knife_m9_bayonet: "M9 刺刀", knife_butterfly: "蝴蝶刀",
+  knife_karambit: "爪子刀", knife_bayonet: "刺刀",
+};
+
+function gunLabel(w) {
+  const k = String(w || "").toLowerCase();
+  return KILL_WEAPON_LABEL[k] || k.toUpperCase();
+}
+
+
+function killKind(k) {
+  const w = String(k?.weapon || "").toLowerCase();
+  if (w.includes("taser") || w.includes("zeus")) return "taser";
+  if (w.startsWith("knife") || w.includes("bayonet") || w.includes("butterfly") || w.includes("karambit")) return "knife";
+  return "gun";
+}
+
+function specialIcon(kind) {
+  return kind === "taser" ? "⚡" : kind === "knife" ? "🔪" : "";
+}
+
+function renderKillFeed() {
+  const host = $("killFeed");
+  if (!host) return;
+  const round = state.pathRound || state.currentRound || 1;
+  const t = state.pathT || 0;
+  const kills = (state.replay.kills || [])
+    .filter((k) => k.round === round && k.sec <= t + 0.001)
+    .sort((a, b) => a.sec - b.sec)
+    .slice(-8);
+  host.innerHTML = "";
+  const hint = $("killFeedHint");
+  if (hint) hint.textContent = kills.length ? `第 ${round} 回合 · ${Math.round(t)}s` : "";
+  if (!kills.length) {
+    host.innerHTML = '<span class="muted">这一时刻还没有击杀</span>';
+    return;
+  }
+  kills.forEach((k) => {
+    const row = document.createElement("div");
+    const kind = k.kind || killKind(k);
+    row.className = "kf-row" + (k.originPlayer ? " pickup" : "") +
+      (kind === "taser" ? " kf-taser" : kind === "knife" ? " kf-knife" : "");
+    const gun = gunLabel(k.weapon);
+    const ic = specialIcon(kind);
+    const origin = k.originPlayer
+      ? `<span class="kf-tag">捡来的</span><span class="kf-gun">${gun}</span>`
+      : `<span class="kf-gun">${gun}</span>`;
+    row.innerHTML =
+      (ic ? `<span class="kf-ic">${ic}</span>` : "") +
+      `<span>${k.attacker || "?"}</span>` +
+      `<span class="muted">用</span>${origin}` +
+      `<span class="muted">击杀了</span><span class="kf-victim">${k.victim || "?"}</span>` +
+      `<span class="kf-time">${k.sec.toFixed(0)}s</span>`;
+    if (k.originPlayer) {
+      row.title = `原主人: ${k.originPlayer}  →  掉落 (${(k.sec - (k.originSec || 0)).toFixed(0)}s 前)  →  拾取: ${k.attacker}\n` +
+        `这把 ${gun} 目前击杀数: ${(state.replay.kills || []).filter((x) => x.weapon === k.weapon && x.attacker === k.attacker && x.round >= k.round).length}`;
+    }
+    host.appendChild(row);
+  });
+}
+
+
+function renderSpecialTitles() {
+  const host = $("specialTitles");
+  if (!host) return;
+  const titles = state.replay.meta?.specialStats?.titles || [];
+  if (!titles.length) { host.hidden = true; host.innerHTML = ""; return; }
+  host.hidden = false;
+  host.innerHTML = titles.map((t) =>
+    `<span class="title-chip"><b>${t.title}</b> ${t.name} <i>${t.count}次</i></span>`).join("");
+}
+
+function renderWeaponFate() {
+  const host = $("weaponFate"), title = $("weaponFateTitle");
+  if (!host) return;
+  const chains = state.replay.meta?.weaponChains || [];
+  if (!chains.length) { if (title) title.hidden = true; host.hidden = true; return; }
+  if (title) title.hidden = false;
+  host.hidden = false;
+  const total = state.replay.meta?.weaponPickupKills || 0;
+  host.innerHTML =
+    `<div>本场共 <b>${total}</b> 次「捡枪击杀」，最离谱的链路：</div>` +
+    chains.map((c) =>
+      `<div><b>${gunLabel(c.weapon)}</b>：${c.from} 的枪被 ${c.to} 捡走，用出 <b>${c.kills}</b> 杀</div>`
+    ).join("");
+}
 
 /* ---------------- debug overlay: proves cards follow the timeline ---------------- */
 function renderDebugBar() {
@@ -1599,6 +1805,16 @@ function buildLive(s, tone) {
     });
     return { k, alive };
   };
+  const specialKill = (state.pathDetail?.kills || state.replay.kills || [])
+    .filter((k) => k.round === round && k.sec <= (state.pathT || 0) && killKind(k) !== "gun")
+    .sort((a, b) => b.sec - a.sec)[0];
+  if (specialKill && (roast || state.viewMode !== "compare")) {
+    const kk = killKind(specialKill);
+    if (kk === "taser") {
+      return `⚡ ${specialKill.victim} 的电子竞技不需要视力，被 ${specialKill.attacker} 用 200 块的电击枪直接抬走。`;
+    }
+    return `🔪 ${specialKill.victim} 在点位甚至没有开枪，被 ${specialKill.attacker} 用刀处刑了，建议直接退游。`;
+  }
   if (state.viewMode === "compare") {
     const T = sideAgg("T"), C = sideAgg("CT");
     const lead = T.alive === C.alive ? "人数持平" : (T.alive > C.alive ? "T 方人数占优" : "CT 方人数占优");
@@ -2068,7 +2284,19 @@ function initStory() {
 }
 
 /* ---------------------------------------------------------------- poster */
-function drawPoster(story) {
+function posterSpecialLine() {
+  const kills = state.replay.kills || [];
+  const st = state.replay.meta?.specialStats || {};
+  const knife = kills.filter((k) => killKind(k) === "knife").length;
+  const taser = kills.filter((k) => killKind(k) === "taser").length;
+  if (!knife && !taser) return "";
+  const parts = [];
+  if (knife) parts.push(`刀杀 x${knife}`);
+  if (taser) parts.push(`电击 x${taser}`);
+  return `本局处刑：${parts.join(" / ")}`;
+}
+
+function drawPoster() {
   const W = 1080, H = 1920;
   const cv = document.createElement("canvas");
   cv.width = W; cv.height = H;
@@ -2103,6 +2331,13 @@ function drawPoster(story) {
   ctx.fillText(`${state.replay.teams?.T?.score ?? 0} : ${state.replay.teams?.CT?.score ?? 0}`, W / 2, 210);
   ctx.fillStyle = "rgba(200,215,235,.6)"; ctx.font = "600 24px Segoe UI, Microsoft YaHei";
   ctx.fillText(`${state.replay.teams?.T?.name || "T"} vs ${state.replay.teams?.CT?.name || "CT"}`, W / 2, 252);
+
+  const specialLine = posterSpecialLine();
+  if (specialLine) {
+    ctx.fillStyle = "#ffd60a";
+    ctx.font = "800 46px Segoe UI, Microsoft YaHei";
+    ctx.fillText(specialLine, W / 2, 322);
+  }
 
   // avatar
   const cx = W / 2, cy = 470, r = 132;
@@ -2262,6 +2497,8 @@ window.RL = {
   loadRoundDetail,
   setTone,
   pathStats,
+  posterSpecialLine,
+  killKind,
   nadeDebug: () => ({
     active: visibleGrenades().map((g) => ({ type: g.type, thrower: g.thrower, sec: g.sec, age: +g.age.toFixed(2) })),
     clusters: clusterGrenades(visibleGrenades()).map((c) => ({ type: c.type, n: c.items.length })),

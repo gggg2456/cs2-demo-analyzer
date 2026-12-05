@@ -521,3 +521,38 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 }
 .rl-debug b { color: #7ee787; }
 .pcard.off .pc-weapon .gun-img { opacity: .35; }
+
+/* ---------------- kill feed with weapon provenance ---------------- */
+.killfeed-wrap { padding: 8px 12px 10px; border-bottom: 1px solid var(--line); }
+.kf-title { font: 700 11px/1.4 "Segoe UI", sans-serif; color: #9fb0c6; letter-spacing: .04em; margin: 2px 0 6px; }
+.killfeed { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; }
+.kf-row {
+  display: flex; align-items: center; gap: 6px; font: 11.5px/1.35 "Segoe UI", sans-serif;
+  color: #c8d4e4; padding: 3px 6px; border-radius: 5px; background: #0b131b;
+  border-left: 2px solid #223040;
+}
+.kf-row.pickup { border-left-color: #f5c542; background: linear-gradient(90deg, #1d1a0d, #0b131b 60%); }
+.kf-row .kf-gun { font-weight: 700; color: #e8eef6; }
+.kf-row.pickup .kf-gun { color: #f5c542; }
+.kf-row .kf-tag {
+  font: 700 9px/1 "Segoe UI", sans-serif; color: #0d1117; background: #f5c542;
+  border-radius: 3px; padding: 2px 4px;
+}
+.kf-row .kf-time { margin-left: auto; color: #6f8299; font-variant-numeric: tabular-nums; }
+.kf-row .kf-victim { color: #ff8a80; }
+.weapon-fate { display: flex; flex-direction: column; gap: 3px; font: 11px/1.4 "Segoe UI", sans-serif; color: #b8c6d8; }
+.weapon-fate b { color: #f5c542; }
+
+/* taser / knife kill feed + titles */
+.kf-row .kf-ic { font-size: 13px; line-height: 1; }
+.kf-row.kf-taser { border-left-color: #ffd60a; background: linear-gradient(90deg,#1e1c07,#0b131b 62%); }
+.kf-row.kf-knife { border-left-color: #ff3b30; background: linear-gradient(90deg,#1e0b0b,#0b131b 62%); }
+.kf-row.kf-taser .kf-gun { color: #ffd60a; }
+.kf-row.kf-knife .kf-gun { color: #ff6b5e; }
+.special-titles { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.title-chip {
+  font: 11px/1.4 "Segoe UI", sans-serif; color: #e9eef6; background: #141d29;
+  border: 1px solid #33455c; border-radius: 20px; padding: 2px 9px;
+}
+.title-chip b { color: #f5c542; }
+.title-chip i { color: #7f8ea3; font-style: normal; margin-left: 3px; }
