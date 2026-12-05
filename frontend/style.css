@@ -571,15 +571,17 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
   display: flex; align-items: center; gap: 10px; min-width: 0; height: 100%;
   padding: 0 16px; border: 0; border-radius: 0;
 }
-.hud-bar .team.t {
-  justify-content: flex-end;                /* hugs the centre, frame never moves */
-  padding-right: 20px;
-  background: linear-gradient(to right, rgba(244,184,40,.42), rgba(244,184,40,0) 100%);
+/* mirror arrangement, POSITIONAL (never keyed to T/CT) so halftime swap
+   only repaints colours - the icon and score never move. */
+.hud-bar .team.t { --side-rgb: 244, 184, 40; }
+.hud-bar .team.ct { --side-rgb: 61, 139, 255; }
+.hud-bar .team:first-child {
+  justify-content: flex-start; padding-left: 20px; padding-right: 0;
+  background: linear-gradient(to right, rgba(var(--side-rgb), .42), rgba(var(--side-rgb), 0) 100%);
 }
-.hud-bar .team.ct {
-  justify-content: flex-start;              /* hugs the centre, frame never moves */
-  padding-left: 20px;
-  background: linear-gradient(to left, rgba(61,139,255,.42), rgba(61,139,255,0) 100%);
+.hud-bar .team:last-child {
+  justify-content: flex-end; padding-right: 20px; padding-left: 0;
+  background: linear-gradient(to left, rgba(var(--side-rgb), .42), rgba(var(--side-rgb), 0) 100%);
 }
 .hud-bar .team .team-logo .tag {
   font-weight: 800; letter-spacing: .04em;
