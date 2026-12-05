@@ -35,3 +35,7 @@ desktop.ini
 build/
 dist/CS2DemoAnalyzer/
 *.spec.bak
+
+# runtime diagnostics
+app_debug.log
+dist/CS2DemoAnalyzer/app_debug.log
