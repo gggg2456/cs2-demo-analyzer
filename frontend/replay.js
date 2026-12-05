@@ -191,14 +191,12 @@ function sideOfTeam(team, round) {
 function applyTeamSides() {
   const round = state.pathRound || state.currentRound || 1;
   const sideA = sideOfTeam("A", round), sideB = sideOfTeam("B", round);
-  const label = (sd) => (sd === "T" ? "Terrorists" : "Counter-Terrorists");
-  const tEl = $("teamT"), ctEl = $("teamCT");
-  if (tEl) tEl.textContent = label(sideA);
-  if (ctEl) ctEl.textContent = label(sideB);
-  const inf = state.replay.teamInference || {};
-  const sideT = $("teamTSide"), sideCT = $("teamCTSide");
-  if (sideT) sideT.textContent = `${sideA} · ${(state.replay.players || []).filter((p) => (p.team || "A") === "A")[0]?.name || ""}`;
-  if (sideCT) sideCT.textContent = `${sideB} · ${(state.replay.players || []).filter((p) => (p.team || "A") === "B")[0]?.name || ""}`;
+  const tagT = $("sideTagT"), tagCT = $("sideTagCT");
+  if (tagT) tagT.textContent = sideA;
+  if (tagCT) tagCT.textContent = sideB;
+  const wrapT = $("teamWrapT"), wrapCT = $("teamWrapCT");
+  if (wrapT) { wrapT.classList.toggle("t", sideA === "T"); wrapT.classList.toggle("ct", sideA === "CT"); }
+  if (wrapCT) { wrapCT.classList.toggle("t", sideB === "T"); wrapCT.classList.toggle("ct", sideB === "CT"); }
   document.querySelectorAll(".pcard").forEach((card) => {
     const team = card.dataset.team || "A";
     const side = team === "A" ? sideA : sideB;
@@ -217,28 +215,19 @@ function renderScoreboard() {
   if (sCT) sCT.textContent = String(sc.B);
   const hr = $("hudRound");
   if (hr) hr.textContent = `ROUND ${sc.cur}`;
-  const hc = $("hudClock");
-  if (hc) {
-    hc.textContent = `${sc.A} : ${sc.B}`;
-    hc.title = `截至第 ${sc.cur} 回合${sc.done ? "（已结束）" : "（进行中）"}的比分`;
-  }
-  const hrounds = $("hudRounds");
-  if (hrounds) {
-    const total = state.replay.meta?.roundCount ?? 0;
-    const t = (state.pathT || 0).toFixed(1);
-    hrounds.textContent = `第 ${sc.cur}/${total} 回合 · ${t}s · ${state.replay.tickRate ?? "?"} tick`;
-  }
+  const total = state.replay.meta?.roundCount ?? 0;
+  const tSec = (state.pathT || 0).toFixed(1);
+  const meta = $("hudMeta");
+  if (meta) meta.textContent = `第 ${sc.cur}/${total} 回合 · ${tSec}s · ${state.replay.tickRate ?? "?"} tick`;
+  const mapEl = $("hudMap");
+  if (mapEl) mapEl.textContent = (state.replay.map || "").replace(/^de_/, "").toUpperCase();
 }
 
 function renderHeader() {
   const r = state.replay;
   const tTeam = r.teams?.T || {};
   const ctTeam = r.teams?.CT || {};
-  $("teamT").textContent = tTeam.name || "Terrorists";
-  $("teamCT").textContent = ctTeam.name || "Counter-Terrorists";
-  const inf = r.teamInference || {};
-  $("teamTSide").textContent = inf.T ? `推断 ${inf.T.votes}/5 人命中` : "terrorist";
-  $("teamCTSide").textContent = inf.CT ? `推断 ${inf.CT.votes}/5 人命中` : "counter-terrorist";
+
   renderScoreboard();
   $("hudMap").textContent = (r.map || "").replace(/^de_/, "").toUpperCase();
   renderScoreboard();

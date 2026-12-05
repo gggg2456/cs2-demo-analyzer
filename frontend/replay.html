@@ -4,25 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=42">
+<link rel="stylesheet" href="/static/style.css?v=48">
 </head>
 <body class="hud-page">
 
 <!-- ============================== top scoreboard -->
 <header class="hud-bar">
-  <div class="team t">
-    <div class="team-logo" id="logoT"><img alt=""><span class="tag">T</span></div>
-    <div class="team-meta"><b id="teamT">T</b><span class="muted" id="teamTSide">terrorist</span></div>
+  <div class="team t" id="teamWrapT">
+    <div class="team-logo" id="logoT"><img alt=""><span class="tag" id="sideTagT">T</span></div>
     <span class="score" id="scoreT">0</span>
   </div>
   <div class="hud-center">
-    <div class="clock" id="hudClock">--:--</div>
-    <div class="round-line"><span id="hudRound">ROUND -</span><i>·</i><span id="hudMap" class="muted">map</span><i>·</i><span id="hudRounds" class="muted">0 rounds</span></div>
+    <div class="round-big" id="hudRound">ROUND -</div>
+    <div class="round-line">
+      <span id="hudMap">map</span><i>·</i><span id="hudMeta">第 -/- 回合 · 0.0s</span>
+    </div>
   </div>
-  <div class="team ct">
+  <div class="team ct" id="teamWrapCT">
     <span class="score" id="scoreCT">0</span>
-    <div class="team-meta"><b id="teamCT">CT</b><span class="muted" id="teamCTSide">counter-terrorist</span></div>
-    <div class="team-logo" id="logoCT"><img alt=""><span class="tag">CT</span></div>
+    <div class="team-logo" id="logoCT"><img alt=""><span class="tag" id="sideTagCT">CT</span></div>
   </div>
 </header>
 
@@ -196,6 +196,6 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/replay.js?v=45"></script>
+<script src="/static/replay.js?v=47"></script>
 </body>
 </html>

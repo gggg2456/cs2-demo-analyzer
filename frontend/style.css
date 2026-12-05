@@ -562,3 +562,27 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
   color: #8fa2ba; letter-spacing: .02em;
 }
 .pcard .pc-adr i { font-style: normal; color: #d7e2ef; font-weight: 700; }
+
+/* ---- minimal scoreboard: badge + score only, colours follow the side ---- */
+.hud-bar .team { gap: 8px; }
+.hud-bar .team.t { background: linear-gradient(90deg, rgba(244,184,40,.18), transparent 65%); border-color: #f4b828; }
+.hud-bar .team.ct { background: linear-gradient(90deg, #1b3a6b, transparent 65%); border-color: #3d8bff; }
+.hud-bar .team.ct { flex-direction: row-reverse; }
+.hud-bar .team .team-logo .tag { font-weight: 800; letter-spacing: .04em; }
+.hud-bar .team.t .team-logo .tag { background: #f4b828; color: #101010; }
+.hud-bar .team.ct .team-logo .tag { background: #3d8bff; color: #04101f; }
+.hud-bar .team .score { font-size: 34px; font-weight: 800; }
+.hud-bar .team.t .score { color: #ffd257; }
+.hud-bar .team.ct .score { color: #7fb6ff; }
+.hud-bar .round-line { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+
+/* centre block: round only, no duplicated big score */
+.hud-bar .hud-center .round-big {
+  font: 800 20px/1 "Impact", "Arial Black", "Segoe UI", sans-serif;
+  letter-spacing: .06em; color: #eaf2ff; text-align: center;
+}
+.hud-bar .hud-center .round-line {
+  margin-top: 3px; font-size: 10.5px; letter-spacing: .06em; color: #8fa2ba;
+  display: flex; align-items: center; gap: 5px; justify-content: center;
+}
+.hud-bar .hud-center .round-line i { opacity: .5; font-style: normal; }
