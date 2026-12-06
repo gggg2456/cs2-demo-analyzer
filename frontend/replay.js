@@ -115,6 +115,7 @@ async function boot() {
 initPath();
 bindMapView();
 bindKeyboardShortcuts();
+bindCoachTabs();
   initStory();
   $("shareBtn")?.addEventListener("click", sharePoster);
   state.tone = localStorage.getItem("cs2tone") === "roast" ? "roast" : "coach";
@@ -2562,6 +2563,43 @@ async function sharePoster() {
 }
 
 /* ------------------------------------------------------------------ start */
+
+/* ---------------- coach panel tabs + custom scroll glow ---------------- */
+function bindCoachTabs() {
+  const tabs = document.querySelectorAll("#coachTabs .ctab");
+  tabs.forEach((btn) => {
+    btn.onclick = () => {
+      tabs.forEach((b) => b.classList.toggle("active", b === btn));
+      const want = btn.dataset.pane;
+      document.querySelectorAll(".coach-pane").forEach((pane) => {
+        pane.hidden = pane.dataset.pane !== want;
+      });
+      updateScrollGlow();
+    };
+  });
+  document.querySelectorAll(".coach-pane").forEach((pane) => {
+    pane.addEventListener("scroll", updateScrollGlow, { passive: true });
+  });
+  window.addEventListener("resize", updateScrollGlow);
+  updateScrollGlow();
+}
+
+function updateScrollGlow() {
+  const glow = $("coachScrollGlow");
+  if (!glow) return;
+  const pane = [...document.querySelectorAll(".coach-pane")].find((p) => !p.hidden);
+  if (!pane) { glow.hidden = true; return; }
+  const max = pane.scrollHeight - pane.clientHeight;
+  if (max <= 8) { glow.hidden = true; return; }
+  const h = Math.max(28, (pane.clientHeight * pane.clientHeight) / pane.scrollHeight);
+  const ratio = max ? pane.scrollTop / max : 0;
+  const top = 52 + ratio * Math.max(0, (pane.clientHeight - h)) + (pane.offsetTop - 52);
+  glow.hidden = false;
+  glow.style.height = `${h}px`;
+  glow.style.top = `${Math.max(52, top)}px`;
+  glow.style.opacity = ratio >= 0.995 ? "0.25" : "1";
+}
+
 /* ---------------------------------------------------------------- back to upload */
 function backToUpload() {
   try {

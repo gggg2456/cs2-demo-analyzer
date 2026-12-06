@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=61">
+<link rel="stylesheet" href="/static/style.css?v=63">
 </head>
 <body class="hud-page">
 
@@ -161,6 +161,11 @@
           <button class="ghost small" id="aiSettingsBtn">设置</button>
         </div>
       </div>
+      <div class="coach-tabs" id="coachTabs">
+        <button class="ctab active" data-pane="tactics">战术复盘</button>
+        <button class="ctab" data-pane="fun">趣味面板</button>
+      </div>
+      <div class="coach-pane" data-pane="tactics" id="paneTactics">
       <div class="live" id="coachLive">
         <div class="live-head"><span class="live-tag">当前局势</span><span class="hint" id="liveMeta"></span></div>
         <p id="liveText">拖动时间轴或选回合，这里会实时点评。</p>
@@ -169,10 +174,13 @@
       <div class="killfeed-wrap">
         <div class="kf-title">本回合击杀 <span class="muted" id="killFeedHint"></span></div>
         <div class="killfeed" id="killFeed"></div>
+      </div>
+      </div>
+
+      <div class="coach-pane" data-pane="fun" id="paneFun" hidden>
         <div class="kf-title" id="weaponFateTitle" hidden>武器去向 <span class="muted">（本场捡枪链路）</span></div>
         <div class="weapon-fate" id="weaponFate" hidden></div>
         <div class="special-titles" id="specialTitles" hidden></div>
-      </div>
       <div class="story" id="coachStory">
         <div class="story-head">
           <span class="story-tag">恩怨情仇</span>
@@ -186,6 +194,8 @@
         </div>
         <button class="primary small share-btn" id="shareBtn">分享战报（1080×1920）</button>
       </div>
+      </div>
+      <div class="scroll-glow" id="coachScrollGlow" hidden></div>
       <div class="coach-foot">
         <span class="hint" id="llmState">未配置（规则模板）</span>
         <span class="hint" id="coachPinned"></span>
@@ -205,6 +215,6 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/replay.js?v=60"></script>
+<script src="/static/replay.js?v=62"></script>
 </body>
 </html>
