@@ -115,7 +115,7 @@ async function boot() {
 initPath();
 bindMapView();
 bindKeyboardShortcuts();
-bindCoachTabs();
+bindDeepPanel();
   initStory();
   $("shareBtn")?.addEventListener("click", sharePoster);
   state.tone = localStorage.getItem("cs2tone") === "roast" ? "roast" : "coach";
@@ -1110,6 +1110,7 @@ async function loadRoundDetail(n, { resetTime = true } = {}) {
   try {
     const changingRound = !state.pathDetail || state.pathDetail.round !== n;
     state.pathDetail = await api(`/api/replay/${state.boot.runId}/round/${n}`);
+    if (state.pathRound !== n) state.killFocus = null;
     if (resetTime && changingRound) state.pathT = 0;
     state.pathRound = n;
     state.currentRound = n;
@@ -1270,103 +1271,203 @@ function firePath(ctx, x, y, r, seed) {
   ctx.closePath();
 }
 
+function nadeSideColor(side) {
+  return side === "CT"
+    ? { fill: "rgba(52,152,219,0.40)", edge: "rgba(120,200,255,1)", glow: "rgba(52,152,219,0.9)", letter: "CT" }
+    : { fill: "rgba(241,196,15,0.40)", edge: "rgba(255,224,102,1)", glow: "rgba(241,196,15,0.9)", letter: "T" };
+}
+
+function nadeSeed(g) {
+  const x = Math.round((g.px && g.px[0]) || 0);
+  const y = Math.round((g.px && g.px[1]) || 0);
+  let seed = (x * 73856093) ^ (y * 19349663) ^ ((g.round || 0) * 83492791);
+  return () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+}
+
+/* irregular blob outline used by fire layers */
+function blobPath(ctx, x, y, r, rnd, points, jitter) {
+  ctx.beginPath();
+  for (let i = 0; i <= points; i++) {
+    const a = (Math.PI * 2 * i) / points;
+    const rr = r * (1 - jitter + rnd() * jitter * 2);
+    const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawFactionLetter(ctx, x, y, text, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = `900 ${text === "CT" ? 15 : 17}px "Segoe UI", "Arial Black", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(0,0,0,0.85)";
+  ctx.strokeText(text, x, y + 1);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(text, x, y + 1);
+  ctx.restore();
+}
+
+function drawSmoke(ctx, g, x, y, R, alpha, many) {
+  const col = nadeSideColor(g.side);
+  const rnd = nadeSeed(g);
+  // soft glow halo so the cloud reads on a dark radar
+  const halo = ctx.createRadialGradient(x, y, R * 0.2, x, y, R * 1.25);
+  halo.addColorStop(0, col.glow.replace("0.9", "0.5"));
+  halo.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.globalAlpha = alpha * 0.9;
+  ctx.fillStyle = halo;
+  ctx.beginPath(); ctx.arc(x, y, R * 1.25, 0, Math.PI * 2); ctx.fill();
+
+  // fluffy cloud: several offset puffs, then a bright core
+  for (let i = 0; i < 7; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const dist = R * (0.18 + rnd() * 0.42);
+    const pr = R * (0.42 + rnd() * 0.28);
+    const px = x + Math.cos(ang) * dist, py = y + Math.sin(ang) * dist;
+    const grad = ctx.createRadialGradient(px, py, pr * 0.1, px, py, pr);
+    grad.addColorStop(0, col.fill.replace(/0\.4\)$/, "0.62)"));
+    grad.addColorStop(0.65, col.fill);
+    grad.addColorStop(1, col.fill.replace(/0\.4\)$/, "0.06)"));
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = alpha * 0.55;
+  ctx.fillStyle = col.fill.replace(/0\.4\)$/, "0.30)");
+  ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+
+  // bright boundary
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = col.edge;
+  ctx.lineWidth = many ? 3.6 : 2.8;
+  ctx.beginPath(); ctx.arc(x, y, R - 1, 0, Math.PI * 2); ctx.stroke();
+  if (many) {
+    ctx.globalAlpha = alpha * 0.75;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.arc(x, y, R - 6, 0, Math.PI * 2); ctx.stroke();
+  }
+  drawFactionLetter(ctx, x, y, col.letter, alpha);
+  ctx.globalAlpha = 1;
+}
+
+function drawFire(ctx, g, x, y, R, alpha) {
+  const col = nadeSideColor(g.side);
+  const rnd = nadeSeed(g);
+  const grow = 0.75 + 0.25 * (g.phase || 0);
+  const outer = R * grow;
+
+  ctx.save();
+  ctx.shadowBlur = 15;
+  ctx.shadowColor = "rgba(255,69,0,0.8)";
+
+  // 1) base heat spread (dark red/orange, irregular)
+  ctx.globalAlpha = alpha * 0.55;
+  ctx.fillStyle = "rgba(255,69,0,0.30)";
+  blobPath(ctx, x, y, outer, rnd, 16, 0.22);
+  ctx.fill();
+
+  // 2) burning body (bright orange, several smaller blobs)
+  ctx.globalAlpha = alpha * 0.72;
+  for (let i = 0; i < 4; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const d = outer * (0.10 + rnd() * 0.32);
+    const rr = outer * (0.42 + rnd() * 0.28);
+    ctx.fillStyle = "rgba(255,165,0,0.60)";
+    blobPath(ctx, x + Math.cos(ang) * d, y + Math.sin(ang) * d, rr, rnd, 11, 0.26);
+    ctx.fill();
+  }
+
+  // 3) hot core + flame spikes (yellow)
+  ctx.globalAlpha = alpha * 0.9;
+  ctx.fillStyle = "rgba(255,255,0,0.80)";
+  for (let i = 0; i < 6; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const d = outer * (0.15 + rnd() * 0.45);
+    const r0 = outer * (0.06 + rnd() * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(ang) * d, y + Math.sin(ang) * d - r0 * 1.8);
+    ctx.lineTo(x + Math.cos(ang) * d - r0, y + Math.sin(ang) * d + r0);
+    ctx.lineTo(x + Math.cos(ang) * d + r0, y + Math.sin(ang) * d + r0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = alpha;
+  const core = ctx.createRadialGradient(x, y, 2, x, y, outer * 0.55);
+  core.addColorStop(0, "rgba(255,255,170,0.85)");
+  core.addColorStop(0.5, "rgba(255,170,40,0.45)");
+  core.addColorStop(1, "rgba(255,90,0,0)");
+  ctx.fillStyle = core;
+  ctx.beginPath(); ctx.arc(x, y, outer * 0.55, 0, Math.PI * 2); ctx.fill();
+
+  ctx.restore();
+
+  // faction edge: T = dashed yellow, CT = dashed blue
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.setLineDash([6, 5]);
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = col.edge;
+  blobPath(ctx, x, y, outer, nadeSeed(g), 16, 0.22);
+  ctx.stroke();
+  ctx.restore();
+
+  drawFactionLetter(ctx, x, y, col.letter, alpha);
+  ctx.globalAlpha = 1;
+}
+
 function drawNadeLayer(ctx, nades) {
   const scale = nadeScale();
-  const R_SMOKE = Math.max(24, 144 / scale);   // CS2: 288 units diameter
-  const R_FIRE = Math.max(24, 150 / scale);    // CS2: ~300 units diameter
+  const R_SMOKE = Math.max(26, 144 / scale);   // 288 units diameter
+  const R_FIRE = Math.max(26, 150 / scale);    // ~300 units diameter
   const groups = clusterGrenades(nades);
 
   groups.forEach((grp) => {
-    grp.items.forEach((g, i) => {
+    grp.items.forEach((g) => {
       if (!g.px || !Array.isArray(g.px)) return;
       const x = g.px[0] + (g.ox || 0), y = g.px[1] + (g.oy || 0);
-      const alpha = g.dim ? 0.22 : 1;
+      const alpha = g.dim ? 0.35 : 1;
       const many = grp.items.length > 1;
-
-      if (g.type === "smoke") {
-        // soft fill (semi transparent), crisp player-coloured boundary
-        const fill = ctx.createRadialGradient(x, y, R_SMOKE * 0.1, x, y, R_SMOKE);
-        fill.addColorStop(0, "rgba(226,232,240,0.34)");
-        fill.addColorStop(0.72, "rgba(203,213,225,0.26)");
-        fill.addColorStop(1, "rgba(148,163,184,0.10)");
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = fill;
-        ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.fill();
-        // border: thick, player colour, brighter for stacks
-        ctx.globalAlpha = alpha * (many ? 1 : 0.95);
-        ctx.strokeStyle = g.color;
-        ctx.lineWidth = many ? 3.5 : 2.4;
-        ctx.beginPath(); ctx.arc(x, y, R_SMOKE - 1, 0, Math.PI * 2); ctx.stroke();
-        // inner ring keeps overlapping circles distinguishable
-        if (many) {
-          ctx.globalAlpha = alpha * 0.7;
-          ctx.lineWidth = 1.2;
-          ctx.beginPath(); ctx.arc(x, y, R_SMOKE - 5, 0, Math.PI * 2); ctx.stroke();
-        }
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = "#0a1219";
-        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = g.color; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.stroke();
-      } else if (g.type === "fire") {
-        const grow = 0.65 + 0.35 * g.phase;   // spreads outward over its 7 s life
-        const rr = R_FIRE * grow;
-        ctx.globalAlpha = alpha * (0.85 - 0.25 * g.phase);
-        const grad = ctx.createRadialGradient(x, y, rr * 0.15, x, y, rr);
-        grad.addColorStop(0, "rgba(255,170,60,0.55)");
-        grad.addColorStop(0.55, "rgba(255,69,0,0.42)");
-        grad.addColorStop(1, "rgba(180,40,0,0.16)");
-        ctx.fillStyle = grad;
-        firePath(ctx, x, y, rr, String(g.round) + g.sec);
-        ctx.fill();
-        ctx.globalAlpha = alpha * 0.85;
-        ctx.strokeStyle = "rgba(255,120,40,0.75)";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        // ember spots
-        ctx.globalAlpha = alpha * 0.9;
-        for (let k = 0; k < 7; k++) {
-          const a = (k / 7) * Math.PI * 2;
-          const d = rr * (0.25 + 0.5 * ((k * 37) % 10) / 10);
-          ctx.fillStyle = k % 2 ? "rgba(255,214,102,0.85)" : "rgba(255,140,40,0.9)";
-          ctx.beginPath();
-          ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, 2.2 + (k % 3), 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else {
-        // flash / he: expanding shock ring over ~1 s
-        const rr = 10 + 46 * g.phase;
-        const fade = 1 - g.phase;
+      if (g.type === "smoke") drawSmoke(ctx, g, x, y, R_SMOKE, alpha, many);
+      else if (g.type === "fire") drawFire(ctx, g, x, y, R_FIRE, alpha);
+      else {
+        // flash / he: expanding ring + glow
+        const rr = 10 + 46 * (g.phase || 0);
+        const fade = 1 - (g.phase || 0);
         ctx.globalAlpha = alpha * fade;
-        ctx.strokeStyle = g.color;
+        ctx.strokeStyle = "#ffe066";
         ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.stroke();
         const glow = ctx.createRadialGradient(x, y, 2, x, y, 20);
-        glow.addColorStop(0, g.color + "cc");
-        glow.addColorStop(1, g.color + "00");
+        glow.addColorStop(0, "rgba(255,214,10,0.8)");
+        glow.addColorStop(1, "rgba(255,214,10,0)");
         ctx.fillStyle = glow;
         ctx.beginPath(); ctx.arc(x, y, 20, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = g.color;
+        ctx.fillStyle = "#ffe066";
         ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
       }
-      ctx.globalAlpha = 1;
     });
 
-    // stack badge
     if (grp.items.length > 1) {
-      const g0 = grp.items[0];
-      const x = grp.cx, y = grp.cy - (g0.type === "smoke" ? 0 : 0);
+      const x = grp.cx, y = grp.cy;
       ctx.globalAlpha = 1;
-      ctx.fillStyle = "rgba(6,10,15,0.82)";
-      ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "rgba(6,10,15,0.85)";
+      ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = "#ffffff";
-      ctx.font = "700 10px Segoe UI";
+      ctx.font = "800 11px Segoe UI";
       ctx.textAlign = "center";
-      ctx.fillText("x" + grp.items.length, x, y + 3.5);
+      ctx.fillText("x" + grp.items.length, x, y + 4);
     }
   });
+  ctx.globalAlpha = 1;
 }
 
 function drawArrow(ctx, x1, y1, x2, y2, color) {
@@ -1385,14 +1486,29 @@ function drawArrow(ctx, x1, y1, x2, y2, color) {
 function drawTrailLayer(ctx, frames, idx, targets) {
   const tset = new Set(targets);
   state.players.forEach((pl, pi) => {
-    const color = playerColor(pl);
+    let color = playerColor(pl);
     const focused = tset.has(pi);
+    if (state.killFocus && pl.steamid === state.killFocus.killer) color = "#37e0a0";
+    else if (state.killFocus && pl.steamid === state.killFocus.victim) color = "#ff5252";
     const pts = [];
     for (let i = 0; i <= idx; i++) {
       const row = frames[i].rows.find((r) => r[0] === pi);
       if (!row) continue;
       if (!row[4]) break;
       pts.push([row[1], row[2]]);
+    }
+    const kf = state.killFocus;
+    const isKiller = kf && pl.steamid === kf.killer;
+    const isVictim = kf && pl.steamid === kf.victim;
+    if (kf && !isKiller && !isVictim) {
+      const row = frames[idx] && frames[idx].rows.find((r) => r[0] === pi);
+      if (row && row[4]) {
+        ctx.globalAlpha = 0.10;
+        ctx.fillStyle = "#7f8ea3";
+        ctx.beginPath(); ctx.arc(row[1], row[2], 4, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      return;
     }
     if (!focused) {
       // keep only a faint current-position dot for the others
@@ -1453,69 +1569,6 @@ function drawTrailLayer(ctx, frames, idx, targets) {
   });
 }
 
-function drawNadeLayer(ctx, nades) {
-  const scale = nadeScale();
-  const R_SMOKE = Math.max(30, 144 / scale);
-  const R_FIRE = Math.max(28, 170 / scale);
-  // only the DETONATION point is drawn: no throw origin, no flight line
-  nades.forEach((g) => {
-    if (!g.px || !Array.isArray(g.px)) return;
-    const [x, y] = g.px;
-    const alpha = g.dim ? 0.25 : 1;
-    if (g.type === "smoke") {
-      const grad = ctx.createRadialGradient(x, y, R_SMOKE * 0.12, x, y, R_SMOKE);
-      grad.addColorStop(0, g.color + "e6");
-      grad.addColorStop(0.65, g.color + "88");
-      grad.addColorStop(1, g.color + "33");
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = grad;
-      ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = alpha * 0.95;
-      ctx.strokeStyle = g.color; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(x, y, R_SMOKE, 0, Math.PI * 2); ctx.stroke();
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = "#0a1219";
-      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = g.color; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.stroke();
-    } else if (g.type === "fire") {
-      ctx.globalAlpha = alpha * 0.6;
-      ctx.fillStyle = g.color;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.arc(x, y, R_FIRE, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
-      ctx.closePath(); ctx.fill();
-      ctx.globalAlpha = alpha;
-      ctx.strokeStyle = g.color; ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.arc(x, y, R_FIRE, -Math.PI / 2 - 0.6, -Math.PI / 2 + 0.6);
-      ctx.closePath(); ctx.stroke();
-      ctx.fillStyle = g.color;
-      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
-    } else {
-      const glow = ctx.createRadialGradient(x, y, 2, x, y, 28);
-      glow.addColorStop(0, g.color + "cc");
-      glow.addColorStop(1, g.color + "00");
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(x, y, 28, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = g.color;
-      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "rgba(0,0,0,.75)"; ctx.lineWidth = 1.5; ctx.stroke();
-      ctx.strokeStyle = g.color; ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      const spokes = g.type === "flash" ? 4 : 6;
-      for (let k = 0; k < spokes; k++) {
-        const a = (Math.PI * 2 / spokes) * k + Math.PI / 8;
-        ctx.moveTo(x + Math.cos(a) * 10, y + Math.sin(a) * 10);
-        ctx.lineTo(x + Math.cos(a) * 17, y + Math.sin(a) * 17);
-      }
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  });
-}
 
 function pathStats() {
   const d = state.pathDetail;
@@ -1552,6 +1605,21 @@ function drawPath() {
   }
   if (state.pathView !== "nade") {
     drawTrailLayer(ctx, frames, idx, pathIndices());
+  }
+  if (state.killFocus && state.killFocus.apx && state.killFocus.vpx &&
+      (state.pathT || 0) >= (state.killFocus.sec - 0.1)) {
+    const [ax, ay] = state.killFocus.apx, [bx, by] = state.killFocus.vpx;
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#37e0a0";
+    ctx.beginPath(); ctx.arc(ax, ay, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ff5252";
+    ctx.beginPath(); ctx.arc(bx, by, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
   // special kills (taser / knife): halo at the victim + styled kill line
   (d.kills || []).forEach((k) => {
@@ -1704,38 +1772,48 @@ function renderKillFeed() {
   const kills = (state.replay.kills || [])
     .filter((k) => k.round === round && k.sec <= t + 0.001)
     .sort((a, b) => a.sec - b.sec)
-    .slice(-8);
+    .slice(-14);
   host.innerHTML = "";
   const hint = $("killFeedHint");
-  if (hint) hint.textContent = kills.length ? `第 ${round} 回合 · ${Math.round(t)}s` : "";
+  if (hint) hint.textContent = kills.length ? `${kills.length} 条` : "";
   if (!kills.length) {
-    host.innerHTML = '<span class="muted">这一时刻还没有击杀</span>';
+    host.innerHTML = '<div class="kf-empty">这一时刻还没有击杀</div>';
     return;
   }
   kills.forEach((k) => {
-    const row = document.createElement("div");
+    const row = document.createElement("button");
+    row.type = "button";
+    const side = (k.attackerSide || "").toLowerCase();
     const kind = k.kind || killKind(k);
-    row.className = "kf-row" + (k.originPlayer ? " pickup" : "") +
-      (kind === "taser" ? " kf-taser" : kind === "knife" ? " kf-knife" : "");
+    row.className = "kf-row" + (side === "t" ? " side-t" : side === "ct" ? " side-ct" : "") +
+      (kind === "taser" ? " kf-taser" : kind === "knife" ? " kf-knife" : "") +
+      (k.originPlayer ? " pickup" : "") +
+      (state.killFocus && state.killFocus.sec === k.sec && state.killFocus.killer === k.attackerSteamid ? " active" : "");
     const gun = gunLabel(k.weapon);
     const ic = specialIcon(kind);
-    const origin = k.originPlayer
-      ? `<span class="kf-tag">捡来的</span><span class="kf-gun">${gun}</span>`
-      : `<span class="kf-gun">${gun}</span>`;
     row.innerHTML =
       (ic ? `<span class="kf-ic">${ic}</span>` : "") +
-      `<span>${k.attacker || "?"}</span>` +
-      `<span class="muted">用</span>${origin}` +
-      `<span class="muted">击杀了</span><span class="kf-victim">${k.victim || "?"}</span>` +
+      `<span class="kf-who">${k.attacker || "?"}</span>` +
+      `<span class="kf-gun">${gun}</span>` +
+      `<span class="kf-arrow">›</span>` +
+      `<span class="kf-victim">${k.victim || "?"}</span>` +
       `<span class="kf-time">${k.sec.toFixed(0)}s</span>`;
-    if (k.originPlayer) {
-      row.title = `原主人: ${k.originPlayer}  →  掉落 (${(k.sec - (k.originSec || 0)).toFixed(0)}s 前)  →  拾取: ${k.attacker}\n` +
-        `这把 ${gun} 目前击杀数: ${(state.replay.kills || []).filter((x) => x.weapon === k.weapon && x.attacker === k.attacker && x.round >= k.round).length}`;
-    }
+    row.onclick = () => {
+      state.pathPlaying = false;
+      const btn = $("pathPlay");
+      if (btn) btn.textContent = "播放";
+      state.pathT = Math.max(0, k.sec - 0.05);
+      state.killFocus = {
+        killer: k.attackerSteamid, victim: k.victimSteamid,
+        sec: k.sec, apx: k.apx, vpx: k.vpx,
+      };
+      drawPath();
+      renderKillFeed();
+    };
     host.appendChild(row);
   });
+  host.scrollTop = host.scrollHeight;   // newest at the bottom, like in-game
 }
-
 
 function renderSpecialTitles() {
   const host = $("specialTitles");
@@ -1978,12 +2056,19 @@ function scheduleLive() {
   liveTimer = setTimeout(renderLive, 90);
 }
 
+function _clampLive(text, tone) {
+  if (!text) return "";
+  const first = String(text).split(/[。；;]/)[0].trim();
+  const limit = tone === "roast" ? 30 : 46;
+  return first.length > limit ? first.slice(0, limit) + "…" : first;
+}
+
 function renderLive({ fromLLM = false } = {}) {
   const el = $("liveText");
   if (!el || !state.replay) return;
   const s = liveSnapshot();
   const text = buildLive(s, state.tone);
-  if (!fromLLM) el.textContent = text;
+  if (!fromLLM) el.textContent = _clampLive(text, state.tone);
   $("coachLive")?.classList.toggle("roast", state.tone === "roast");
   const meta = $("liveMeta");
   if (meta) meta.textContent = `R${s.round} · ${s.t.toFixed(1)}s · ${s.alive.T}:${s.alive.CT}`;
@@ -2010,7 +2095,7 @@ async function polishLive(s, text) {
     });
     const out = res.texts?.[0];
     if (res.ok && out && state.live.at === +s.t.toFixed(2)) {
-      $("liveText").textContent = out.slice(0, 70);
+      $("liveText").textContent = _clampLive(out, state.tone);
       state.live.text = out;
       state.live.llm = true;
       $("aiSource").textContent = state.tone === "roast" ? "毒舌解说 · LLM" : "顶级教练 · LLM";
@@ -2226,7 +2311,7 @@ $("llmClear").onclick = () => {
   updateLlmState();
   toast("已清除 LLM 配置");
 };
-$("aiRun").onclick = () => runAI();
+$("aiRun")?.addEventListener("click", () => runAI());
 
 /* ------------------------------------------------------------------ rivalry / title / poster */
 const TITLES = [
@@ -2564,40 +2649,16 @@ async function sharePoster() {
 
 /* ------------------------------------------------------------------ start */
 
-/* ---------------- coach panel tabs + custom scroll glow ---------------- */
-function bindCoachTabs() {
-  const tabs = document.querySelectorAll("#coachTabs .ctab");
-  tabs.forEach((btn) => {
-    btn.onclick = () => {
-      tabs.forEach((b) => b.classList.toggle("active", b === btn));
-      const want = btn.dataset.pane;
-      document.querySelectorAll(".coach-pane").forEach((pane) => {
-        pane.hidden = pane.dataset.pane !== want;
-      });
-      updateScrollGlow();
-    };
-  });
-  document.querySelectorAll(".coach-pane").forEach((pane) => {
-    pane.addEventListener("scroll", updateScrollGlow, { passive: true });
-  });
-  window.addEventListener("resize", updateScrollGlow);
-  updateScrollGlow();
-}
-
-function updateScrollGlow() {
-  const glow = $("coachScrollGlow");
-  if (!glow) return;
-  const pane = [...document.querySelectorAll(".coach-pane")].find((p) => !p.hidden);
-  if (!pane) { glow.hidden = true; return; }
-  const max = pane.scrollHeight - pane.clientHeight;
-  if (max <= 8) { glow.hidden = true; return; }
-  const h = Math.max(28, (pane.clientHeight * pane.clientHeight) / pane.scrollHeight);
-  const ratio = max ? pane.scrollTop / max : 0;
-  const top = 52 + ratio * Math.max(0, (pane.clientHeight - h)) + (pane.offsetTop - 52);
-  glow.hidden = false;
-  glow.style.height = `${h}px`;
-  glow.style.top = `${Math.max(52, top)}px`;
-  glow.style.opacity = ratio >= 0.995 ? "0.25" : "1";
+/* ---------------- coach: single collapsible deep-analysis panel ---------------- */
+function bindDeepPanel() {
+  const btn = $("deepToggle"), panel = $("deepPanel");
+  if (!btn || !panel) return;
+  btn.onclick = () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    btn.textContent = open ? "📁 收起赛后深度分析" : "📁 查看赛后深度分析";
+    btn.classList.toggle("open", open);
+  };
 }
 
 /* ---------------------------------------------------------------- back to upload */

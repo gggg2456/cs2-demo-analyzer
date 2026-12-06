@@ -727,3 +727,53 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
   box-shadow: 0 0 8px rgba(55,229,164,.65);
   pointer-events: none; transition: opacity .2s ease; z-index: 4;
 }
+
+/* ================= coach: kill-feed first, everything else collapsed ================= */
+.coach { overflow: hidden; }
+.coach .live { padding: 8px 12px; }
+.coach .live p { margin: 2px 0 0; font-size: 12.5px; line-height: 1.4; color: #d7e2ef; }
+.killfeed-wrap { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 8px 10px 10px; border-bottom: none; }
+.killfeed {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+  scrollbar-width: none; -ms-overflow-style: none; padding-right: 2px;
+}
+.killfeed::-webkit-scrollbar { display: none; }
+.kf-empty { color: #6f8299; font-size: 11.5px; padding: 6px 2px; }
+
+.kf-row {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto auto auto;
+  align-items: center; gap: 6px; width: 100%; text-align: left;
+  padding: 6px 8px; border-radius: 7px; cursor: pointer;
+  background: #0b131b; border: 1px solid #1b2432; border-left: 3px solid #2b3a4d;
+  color: #cfd9e7; font: 12px/1.25 "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.kf-row:hover { background: #101a24; border-color: var(--accent); }
+.kf-row.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.kf-row.side-t { border-left-color: #f4b828; }
+.kf-row.side-ct { border-left-color: #3d8bff; }
+.kf-row .kf-who { color: #f2f7fd; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kf-row .kf-gun { color: #ffd257; font-size: 10.5px; white-space: nowrap; }
+.kf-row.side-ct .kf-gun { color: #7fb6ff; }
+.kf-row .kf-arrow { color: #6f8299; }
+.kf-row .kf-victim { color: #ff8a80; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kf-row .kf-time { color: #6f8299; font-variant-numeric: tabular-nums; font-size: 10.5px; }
+.kf-row .kf-ic { font-size: 18px; line-height: 1; filter: drop-shadow(0 0 5px currentColor); }
+.kf-row.kf-taser { border-left-color: #ffd60a; background: linear-gradient(90deg,#1e1c07,#0b131b 62%); }
+.kf-row.kf-knife { border-left-color: #ff3b30; background: linear-gradient(90deg,#1e0b0b,#0b131b 62%); }
+.kf-row.kf-taser .kf-gun, .kf-row.kf-knife .kf-gun { font-size: 15px; font-weight: 800; }
+.kf-row.kf-taser .kf-ic { color: #ffd60a; }
+.kf-row.kf-knife .kf-ic { color: #ff5c52; }
+
+.deep-toggle {
+  margin: 0 10px 8px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+  background: #0e1721; border: 1px solid #223040; color: #9fb0c6;
+  font: 700 11.5px/1 "Segoe UI", "Microsoft YaHei", sans-serif; text-align: left;
+}
+.deep-toggle:hover { color: #eaf2ff; border-color: var(--accent); }
+.deep-toggle.open { color: var(--accent); border-color: var(--accent); }
+.deep-panel {
+  flex: 1 1 0; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line);
+  scrollbar-width: none; -ms-overflow-style: none;
+}
+.deep-panel::-webkit-scrollbar { display: none; }
+.deep-panel[hidden] { display: none; }

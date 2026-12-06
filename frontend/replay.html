@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=63">
+<link rel="stylesheet" href="/static/style.css?v=66">
 </head>
 <body class="hud-page">
 
@@ -150,64 +150,60 @@
 
     <!-- ============================ persistent AI coach (30%) -->
     <aside class="coach" id="coach">
-      <div class="coach-head">
-        <div class="coach-title">AI 教练 <span class="hint" id="aiSource">规则引擎</span></div>
-        <div class="coach-actions">
-          <div class="seg tone" id="toneSeg">
-            <button data-tone="coach" class="active">严肃教练</button>
-            <button data-tone="roast">毒舌解说</button>
-          </div>
-          <button class="ghost small" id="aiRun">重新生成</button>
-          <button class="ghost small" id="aiSettingsBtn">设置</button>
-        </div>
+  <div class="coach-head">
+    <div class="coach-title">AI 教练 <span class="hint" id="aiSource">规则引擎</span></div>
+    <div class="coach-actions">
+      <div class="seg tone" id="toneSeg">
+        <button data-tone="coach" class="active">严肃教练</button>
+        <button data-tone="roast">毒舌解说</button>
       </div>
-      <div class="coach-tabs" id="coachTabs">
-        <button class="ctab active" data-pane="tactics">战术复盘</button>
-        <button class="ctab" data-pane="fun">趣味面板</button>
-      </div>
-      <div class="coach-pane" data-pane="tactics" id="paneTactics">
-      <div class="live" id="coachLive">
-        <div class="live-head"><span class="live-tag">当前局势</span><span class="hint" id="liveMeta"></span></div>
-        <p id="liveText">拖动时间轴或选回合，这里会实时点评。</p>
-      </div>
-      <div class="findings" id="aiFindings"></div>
-      <div class="killfeed-wrap">
-        <div class="kf-title">本回合击杀 <span class="muted" id="killFeedHint"></span></div>
-        <div class="killfeed" id="killFeed"></div>
-      </div>
-      </div>
+      <button class="ghost small" id="aiSettingsBtn">设置</button>
+    </div>
+  </div>
 
-      <div class="coach-pane" data-pane="fun" id="paneFun" hidden>
-        <div class="kf-title" id="weaponFateTitle" hidden>武器去向 <span class="muted">（本场捡枪链路）</span></div>
-        <div class="weapon-fate" id="weaponFate" hidden></div>
-        <div class="special-titles" id="specialTitles" hidden></div>
-      <div class="story" id="coachStory">
-        <div class="story-head">
-          <span class="story-tag">恩怨情仇</span>
-          <label class="inline">主角 <select id="storyPlayer"></select></label>
-        </div>
-        <p class="story-line" id="storyRivals">—</p>
-        <div class="title-badge">
-          <span class="title-label">抽象称号</span>
-          <b id="storyTitle">—</b>
-          <small id="storyTitleWhy"></small>
-        </div>
-        <button class="primary small share-btn" id="shareBtn">分享战报（1080×1920）</button>
+  <div class="live" id="coachLive">
+    <div class="live-head"><span class="live-tag">当前局势</span><span class="hint" id="liveMeta"></span></div>
+    <p id="liveText">拖动时间轴或选回合，这里会实时点评。</p>
+  </div>
+
+  <div class="killfeed-wrap">
+    <div class="kf-title">本回合击杀 <span class="muted" id="killFeedHint"></span></div>
+    <div class="killfeed" id="killFeed"></div>
+  </div>
+
+  <button class="deep-toggle" id="deepToggle" type="button">📁 查看赛后深度分析</button>
+  <div class="deep-panel" id="deepPanel" hidden>
+    <div class="findings" id="aiFindings"></div>
+    <div class="kf-title" id="weaponFateTitle" hidden>武器去向 <span class="muted">（本场捡枪链路）</span></div>
+    <div class="weapon-fate" id="weaponFate" hidden></div>
+    <div class="special-titles" id="specialTitles" hidden></div>
+    <div class="story" id="coachStory">
+      <div class="story-head">
+        <span class="story-tag">恩怨情仇</span>
+        <label class="inline">主角 <select id="storyPlayer"></select></label>
       </div>
+      <p class="story-line" id="storyRivals">—</p>
+      <div class="title-badge">
+        <span class="title-label">抽象称号</span>
+        <b id="storyTitle">—</b>
+        <small id="storyTitleWhy"></small>
       </div>
-      <div class="scroll-glow" id="coachScrollGlow" hidden></div>
-      <div class="coach-foot">
-        <span class="hint" id="llmState">未配置（规则模板）</span>
-        <span class="hint" id="coachPinned"></span>
-      </div>
-      <div class="ai-settings" id="aiSettings" hidden>
-        <p class="muted">BYOK：填你自己的 OpenAI 兼容接口。Key 只存在本浏览器 localStorage，经本地后端转发，不写入磁盘。</p>
-        <label class="field"><span>Base URL</span><input id="llmBase" placeholder="https://api.deepseek.com/v1" spellcheck="false"></label>
-        <label class="field"><span>模型</span><input id="llmModel" placeholder="deepseek-chat" spellcheck="false"></label>
-        <label class="field"><span>API Key</span><input id="llmKey" type="password" placeholder="sk-..." spellcheck="false"></label>
-        <div class="row"><button class="primary small" id="llmSave">保存</button><button class="ghost small" id="llmClear">清除</button></div>
-      </div>
-    </aside>
+      <button class="primary small share-btn" id="shareBtn">分享战报（1080×1920）</button>
+    </div>
+  </div>
+
+  <div class="coach-foot">
+    <span class="hint" id="llmState">未配置（规则模板）</span>
+    <span class="hint" id="coachPinned"></span>
+  </div>
+  <div class="ai-settings" id="aiSettings" hidden>
+    <p class="muted">BYOK：填你自己的 OpenAI 兼容接口。Key 只存在本浏览器 localStorage，经本地后端转发，不写入磁盘。</p>
+    <label class="field"><span>Base URL</span><input id="llmBase" placeholder="https://api.deepseek.com/v1" spellcheck="false"></label>
+    <label class="field"><span>模型</span><input id="llmModel" placeholder="deepseek-chat" spellcheck="false"></label>
+    <label class="field"><span>API Key</span><input id="llmKey" type="password" placeholder="sk-..." spellcheck="false"></label>
+    <div class="row"><button class="primary small" id="llmSave">保存</button><button class="ghost small" id="llmClear">清除</button></div>
+  </div>
+</aside>
   </section>
 
   <!-- ============================ right players -->
@@ -215,6 +211,6 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/replay.js?v=62"></script>
+<script src="/static/replay.js?v=67"></script>
 </body>
 </html>
