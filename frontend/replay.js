@@ -22,6 +22,7 @@ const state = {
   viewMode: "single", focusId: null, teamSide: "T", pathView: "all",
   radarA: null, radarB: null,
   pathRound: 1, pathDetail: null, pathT: 0, pathPlaying: false, pathSpeed: 1, pathRaf: 0,
+  pathZoom: 1, pathPanX: 0, pathPanY: 0,
   currentRound: 1, currentFrameIndex: 0,
   findings: [], llmConfigured: false,
   tone: "coach", live: { round: null, at: 0, text: "" },
@@ -112,6 +113,8 @@ async function boot() {
   renderRadar();
   $("backBtn")?.addEventListener("click", backToUpload);
 initPath();
+bindMapView();
+bindKeyboardShortcuts();
   initStory();
   $("shareBtn")?.addEventListener("click", sharePoster);
   state.tone = localStorage.getItem("cs2tone") === "roast" ? "roast" : "coach";
@@ -1525,11 +1528,18 @@ function drawPath() {
   const cv = $("pathCanvas");
   const ctx = cv.getContext("2d");
   ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.save();
+  const z = state.pathZoom || 1;
+  if (z !== 1 || state.pathPanX || state.pathPanY) {
+    ctx.translate(cv.width / 2 + state.pathPanX, cv.height / 2 + state.pathPanY);
+    ctx.scale(z, z);
+    ctx.translate(-cv.width / 2, -cv.height / 2);
+  }
   if (radarReady) ctx.drawImage(radarImg, 0, 0, RADAR, RADAR);
   else { ctx.fillStyle = "#06090e"; ctx.fillRect(0, 0, RADAR, RADAR); }
   drawLandmarks(ctx);
   const d = state.pathDetail;
-  if (!d || !d.frames?.length) return;
+  if (!d || !d.frames?.length) { ctx.restore(); return; }
   const frames = d.frames;
   const cur = frameAt(frames, state.pathT);
   const idx = frames.indexOf(cur);
@@ -1612,6 +1622,7 @@ function drawPath() {
     ctx.fillRect(pl.px[0] - 9, pl.px[1] - 9, 18, 18);
   });
 
+  ctx.restore();
   const st = pathStats();
   $("pathHint").textContent = `第 ${d.round} 回合 · ${state.pathT.toFixed(1)}s / ${d.duration}s · ` +
     `${st.trails} 条路线 · ${st.nades} 个道具`;
@@ -2567,6 +2578,84 @@ function backToUpload() {
   window.location.href = "/";
 }
 
+
+/* ---------------- map view: zoom / pan / reset + keyboard shortcuts ---------------- */
+function resetMapView() {
+  state.pathZoom = 1;
+  state.pathPanX = 0;
+  state.pathPanY = 0;
+  drawPath();
+}
+
+function bindMapView() {
+  const cv = $("pathCanvas");
+  if (!cv) return;
+  cv.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const z0 = state.pathZoom || 1;
+    const z1 = Math.min(4, Math.max(1, z0 * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    if (z1 === z0) return;
+    state.pathZoom = z1;
+    if (z1 === 1) { state.pathPanX = 0; state.pathPanY = 0; }
+    drawPath();
+  }, { passive: false });
+
+  let drag = null;
+  cv.addEventListener("pointerdown", (e) => {
+    if ((state.pathZoom || 1) <= 1) return;
+    drag = { x: e.clientX, y: e.clientY, px: state.pathPanX, py: state.pathPanY };
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    state.pathPanX = drag.px + (e.clientX - drag.x);
+    state.pathPanY = drag.py + (e.clientY - drag.y);
+    drawPath();
+  });
+  cv.addEventListener("pointerup", () => { drag = null; });
+  cv.addEventListener("pointercancel", () => { drag = null; });
+
+  $("pathResetView")?.addEventListener("click", resetMapView);
+}
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = (el.tagName || "").toLowerCase();
+  return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
+}
+
+function bindKeyboardShortcuts() {
+  document.addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (isTypingTarget(e.target)) return;          // never hijack typing
+    const key = e.key;
+    if (key === " " || key === "Spacebar") {
+      e.preventDefault();
+      $("pathPlay")?.click();
+      return;
+    }
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      e.preventDefault();
+      const dir = key === "ArrowRight" ? 1 : -1;
+      if (e.shiftKey) {
+        const now = state.pathRound || 1;
+        const total = state.replay?.meta?.roundCount || now;
+        const next = Math.min(total, Math.max(1, now + dir));
+        if (next !== now) RL.gotoRound(next);
+        return;
+      }
+      state.pathPlaying = false;
+      const btn = $("pathPlay");
+      if (btn) btn.textContent = "播放";
+      const dur = state.pathDetail?.duration || 0;
+      state.pathT = Math.max(0, Math.min(dur, (state.pathT || 0) + dir));
+      drawPath();
+      scheduleLive();
+    }
+  });
+}
+
+
 window.RL = {
   state,
   boot,
@@ -2579,6 +2668,7 @@ window.RL = {
   pathStats,
   posterSpecialLine,
   backToUpload,
+  resetMapView,
   gunLabel,
   cleanWeaponName,
   computeDynamic,

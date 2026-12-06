@@ -2,11 +2,13 @@
 const $ = (id) => document.getElementById(id);
 const state = { file: null, mode: "pro", uploading: false };
 
-function toast(msg, ms = 3600) {
+function toast(msg, ms = 3600, href = "") {
   const el = $("toast");
   if (!el) return;
   el.textContent = msg;
   el.hidden = false;
+  el.style.cursor = href ? "pointer" : "default";
+  el.onclick = href ? () => window.open(href, "_blank", "noopener") : null;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, ms);
 }
@@ -21,7 +23,8 @@ function human(bytes) {
 function setPicked(file) {
   if (!file) return;
   if (!/\.dem$/i.test(file.name)) {
-    showErr("只接受 .dem 文件（CS2 的 demo 扩展名）");
+    showErr("请拖入 CS2 的 .dem 录像文件");
+    toast("请拖入 CS2 的 .dem 录像文件", 4200);
     return;
   }
   state.file = file;
@@ -178,8 +181,18 @@ document.querySelectorAll(".mode-card").forEach((cardEl) => {
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
+const RELEASES = "https://github.com/gggg2456/cs2-demo-analyzer/releases/latest";
+let appVersion = "1.0.21";
+
 fetch("/api/health").then((r) => r.json()).then((h) => {
   if ($("ver")) $("ver").textContent = `${h.awpy || "awpy"} · ${h.engine || ""}`;
   const foot = document.querySelector(".foot");
-  if (foot && h.version) foot.textContent = `Version ${h.version} · Powered by awpy`;
+  if (h.version) appVersion = h.version;
+  if (foot) {
+    foot.textContent = `Version ${appVersion} · Powered by awpy`;
+    foot.title = "点击检查更新";
+    foot.onclick = () => {
+      toast(`当前已是最新版本（v${appVersion}） · 点击本提示打开 Release 页面`, 6000, RELEASES);
+    };
+  }
 }).catch(() => {});

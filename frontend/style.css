@@ -679,3 +679,15 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 }
 .primary.big:disabled { background: #16222f; color: #5c6b7d; border-color: #223040; }
 .upload-wrap .foot { text-align: center; margin-top: 8px; font-size: 10.5px; letter-spacing: .1em; }
+
+.upload-wrap .foot { cursor: pointer; text-decoration: dotted underline; text-underline-offset: 3px; }
+.upload-wrap .foot:hover { color: var(--accent); }
+
+/* map reset button (floating, top-right of the tactical map) */
+.path-stage .map-reset {
+  position: absolute; top: 10px; right: 10px; z-index: 5;
+  width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+  background: rgba(8,13,19,.82); border: 1px solid var(--line2); color: #cfd9e7;
+  font-size: 15px; line-height: 1; display: grid; place-items: center;
+}
+.path-stage .map-reset:hover { border-color: var(--accent); color: var(--accent); }

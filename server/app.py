@@ -187,7 +187,14 @@ def start_parse(run_id, demo_path, mode, my_id):
             set_job(run_id, status="done", stage="完成", progress=100,
                     map=replay["map"], summary=summary, rounds=replay["meta"]["roundCount"])
         except Exception as exc:  # surfaced verbatim to the upload page
-            set_job(run_id, status="error", stage="失败", error=str(exc), progress=0)
+            log.exception("parse failed for %s", run_id)
+            msg = str(exc).lower()
+            if any(k in msg for k in ("demo", "parse", "source", "vpk", "magic",
+                                      "unknownfile", "unknown", "invalid", "corrupt", "expected")):
+                friendly = "文件解析失败，可能是 CSGO 旧版录像或文件损坏"
+            else:
+                friendly = f"解析失败：{exc}"[:180]
+            set_job(run_id, status="error", stage="失败", error=friendly, progress=0)
 
     threading.Thread(target=work, daemon=True).start()
 
@@ -253,8 +260,15 @@ def upload():
     my_id = (request.form.get("my_id") or "").strip()
 
     tmp = UPLOADS / f".incoming-{int(time.time() * 1000)}.dem"
-    f.save(tmp)
-    sha = hashlib.sha1(tmp.read_bytes()[: 8 * 1024 * 1024] + str(tmp.stat().st_size).encode()).hexdigest()[:16]
+    try:
+        f.save(tmp)
+        if tmp.stat().st_size < 1024:
+            tmp.unlink(missing_ok=True)
+            return jsonify({"error": "文件太小或已损坏，请确认是完整的 .dem 录像"}), 400
+        sha = hashlib.sha1(tmp.read_bytes()[: 8 * 1024 * 1024] + str(tmp.stat().st_size).encode()).hexdigest()[:16]
+    except OSError as exc:
+        log.exception("upload save failed")
+        return jsonify({"error": f"文件写入失败：{exc}"}), 400
     target = UPLOADS / f"{sha}.dem"
     if target.exists():
         tmp.unlink(missing_ok=True)

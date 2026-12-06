@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=57">
+<link rel="stylesheet" href="/static/style.css?v=61">
 </head>
 <body class="hud-page">
 
@@ -135,6 +135,7 @@
         </div>
         <div class="canvas-stage path-stage">
           <canvas id="pathCanvas" width="1024" height="1024"></canvas>
+          <button class="map-reset" id="pathResetView" type="button" title="重置视角">🎯</button>
           <div id="pathTooltip" class="path-tooltip" hidden></div>
           <div id="nadeLegend" class="nade-legend" hidden>
             <i class="lg-smoke"></i>烟（覆盖范围）
@@ -204,6 +205,6 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/replay.js?v=56"></script>
+<script src="/static/replay.js?v=60"></script>
 </body>
 </html>
