@@ -232,10 +232,13 @@ def asset_files(name):
 
 # ------------------------------------------------------------------ api
 def _app_version():
-    try:
-        return (paths.RES / "VERSION").read_text(encoding="utf-8").strip()
-    except OSError:
-        return "dev"
+    import sys
+    for base in (paths.RES, Path(sys.executable).resolve().parent):
+        try:
+            return (base / "VERSION").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+    return "dev"
 
 
 @app.get("/api/health")

@@ -7,6 +7,7 @@ block_cipher = None
 datas = [
     ("frontend", "frontend"),
     ("assets", "assets"),
+    ("VERSION", "."),
     ("data/pro_players.json", "data"),
     ("data/pro_teams.json", "data"),
 ]
