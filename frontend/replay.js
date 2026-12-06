@@ -724,7 +724,8 @@ function palette(v) {
 }
 
 function drawLandmarks(ctx) {
-  const lm = state.replay.radar?.landmarks || {};
+  const lm = state.replay?.radar?.landmarks || {};
+  if (!state.replay) return;
   Object.entries(lm).forEach(([name, [x, y]]) => {
     ctx.fillStyle = "rgba(255,255,255,.62)";
     ctx.font = "700 22px Segoe UI";
@@ -1580,6 +1581,7 @@ function pathStats() {
 }
 
 function drawPath() {
+  if (!state.replay) return;              // boot can call this before replay.json is loaded
   const cv = $("pathCanvas");
   const ctx = cv.getContext("2d");
   ctx.clearRect(0, 0, cv.width, cv.height);
