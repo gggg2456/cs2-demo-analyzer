@@ -18,7 +18,7 @@ const RADAR = 1024;
 
 const state = {
   boot: null, replay: null, players: [], bySteam: new Map(),
-  tab: "heatmap", heatMode: "density", heatSide: "all", heatPlayer: "all",
+  tab: "path", heatMode: "density", heatSide: "all", heatPlayer: "all",
   viewMode: "single", focusId: null, teamSide: "T", pathView: "all",
   radarA: null, radarB: null,
   pathRound: 1, pathDetail: null, pathT: 0, pathPlaying: false, pathSpeed: 1, pathRaf: 0,
@@ -113,6 +113,7 @@ async function boot() {
   renderRadar();
   $("backBtn")?.addEventListener("click", backToUpload);
 initPath();
+if (state.tab === "path" && !state.pathDetail) loadRoundDetail(state.pathRound);
 bindMapView();
 bindKeyboardShortcuts();
 bindDeepPanel();

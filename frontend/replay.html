@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=66">
+<link rel="stylesheet" href="/static/style.css?v=69">
 </head>
 <body class="hud-page">
 
@@ -54,14 +54,14 @@
         <span class="viewbar-text" id="viewBarText">—</span>
       </div>
       <nav class="tabs" id="tabs">
-        <button data-tab="heatmap" class="active">热力图</button>
+        <button data-tab="path" class="active">走位与道具</button>
+        <button data-tab="heatmap">热力图</button>
         <button data-tab="economy">经济账本</button>
         <button data-tab="matrix">对枪矩阵</button>
         <button data-tab="radar">雷达对比</button>
-        <button data-tab="path">走位与道具</button>
       </nav>
 
-      <div class="panel" data-panel="heatmap">
+      <div class="panel" data-panel="heatmap" hidden>
         <div class="panel-bar">
           <div class="seg" id="heatMode">
             <button data-mode="density" class="active">位置密度</button>
@@ -117,7 +117,7 @@
         <div class="canvas-stage"><canvas id="radarCanvas" width="620" height="620"></canvas></div>
       </div>
 
-      <div class="panel" data-panel="path" hidden>
+      <div class="panel" data-panel="path">
         <div class="panel-bar">
           <label class="inline">回合 <select id="pathRound"></select></label>
           <div class="seg" id="pathViewSeg">
@@ -211,6 +211,6 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/replay.js?v=67"></script>
+<script src="/static/replay.js?v=68"></script>
 </body>
 </html>
