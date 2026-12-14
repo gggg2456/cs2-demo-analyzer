@@ -2,12 +2,13 @@
 const $ = (id) => document.getElementById(id);
 const state = { file: null, mode: "pro", uploading: false };
 
-function toast(msg, ms = 3600, href = "") {
+function toast(msg, ms = 3600, href = "", corner = false) {
   const el = $("toast");
   if (!el) return;
   el.textContent = msg;
   el.hidden = false;
   el.style.cursor = href ? "pointer" : "default";
+  el.classList.toggle("toast-corner", !!corner);
   el.onclick = href ? () => window.open(href, "_blank", "noopener") : null;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, ms);

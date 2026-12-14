@@ -98,15 +98,25 @@ function ensureTrail(k, color) {
 
 function makeSmoke(color) {
   const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(color), transparent: true, opacity: 0.42,
-    roughness: 1, metalness: 0, depthWrite: false,
-  });
-  for (let i = 0; i < 5; i++) {
-    const s = new THREE.Mesh(new THREE.SphereGeometry(26 + i * 4, 14, 12), mat.clone());
-    s.position.set((i - 2) * 13, 22 + (i % 2) * 8, (i % 3 - 1) * 12);
+  const tint = new THREE.Color(color);
+  // soft grey-white clouds; the faction colour only survives as a faint halo
+  for (let i = 0; i < 7; i++) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xd8dee6, transparent: true, opacity: 0.17,
+      roughness: 1, metalness: 0, depthWrite: false,
+    });
+    mat.emissive = tint.clone().multiplyScalar(0.12);
+    const s = new THREE.Mesh(new THREE.SphereGeometry(24 + (i % 3) * 6, 14, 12), mat);
+    s.position.set((i - 3) * 11, 20 + (i % 3) * 7, ((i * 2) % 5 - 2) * 9);
     group.add(s);
   }
+  const halo = new THREE.Mesh(
+    new THREE.RingGeometry(46, 56, 30),
+    new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 1.6;
+  group.add(halo);
   return group;
 }
 
@@ -171,7 +181,7 @@ function buildScene(radarUrl) {
   scene.fog = new THREE.Fog(0x070b11, 1400, 2600);
 
   camera = new THREE.PerspectiveCamera(46, container.clientWidth / container.clientHeight, 1, 6000);
-  camera.position.set(360, 760, 900);
+  camera.position.set(300, 600, 700);
 
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -180,7 +190,7 @@ function buildScene(radarUrl) {
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  controls.minDistance = 260;
+  controls.minDistance = 200;
   controls.maxDistance = 2200;
   controls.minPolarAngle = 0.12;
   controls.maxPolarAngle = 1.32;   // never dive under the ground
@@ -371,7 +381,7 @@ const RL3D = {
     if (!camera || !controls) return;
     cameraAnim = {
       t: 0,
-      from: camera.position.clone(), to: new THREE.Vector3(360, 760, 900),
+      from: camera.position.clone(), to: new THREE.Vector3(300, 600, 700),
       fromT: controls.target.clone(), toT: new THREE.Vector3(0, 0, 0),
     };
   },

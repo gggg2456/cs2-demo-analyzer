@@ -800,3 +800,14 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
   display: block; border-radius: 8px; background: #070b11;
 }
 .path-stage .three-canvas[hidden] { display: none; }
+
+/* small auto-fading notice in the top-right corner (never covers the map) */
+.toast-corner-box {
+  position: fixed; right: 18px; top: 74px; z-index: 9999;
+  padding: 8px 13px; border-radius: 8px; font: 12px/1.35 "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #d7e2ef; background: rgba(10,17,25,.94); border: 1px solid #2b3a4d;
+  box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  opacity: 0; transform: translateY(-6px); pointer-events: none;
+  transition: opacity .22s ease, transform .22s ease;
+}
+.toast-corner-box.show { opacity: 1; transform: translateY(0); }

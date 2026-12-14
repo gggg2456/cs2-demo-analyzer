@@ -1211,9 +1211,15 @@ async function loadRoundDetail(n, { resetTime = true } = {}) {
     if (resetTime && changingRound) state.pathT = 0;
     state.pathRound = n;
     state.currentRound = n;
+    const sel = $("pathRound");
+    if (sel && sel.value !== String(n)) sel.value = String(n);
     renderGrenades();
     drawPath();
+    updateDynamicStats(true);
+    renderKillFeed();
+    renderHighlights();
     renderLive();
+    scheduleLive();
     $("pathHint").textContent = `第 ${n} 回合 · ${state.pathDetail.frames.length} 帧 · ${state.pathDetail.kills.length} 次击杀`;
   } catch (e) {
     toast(`回合数据加载失败：${e.message}`);
@@ -1271,7 +1277,7 @@ function pathLoop(ts) {
     state.pathT = state.highlightEnd;
     stopPlaying();
     state.highlightEnd = null;
-    toast("高光片段播放结束", 2200);
+    toastCorner("高光片段播放结束");
     drawPath();
     return;
   }
@@ -1291,6 +1297,21 @@ function pathLoop(ts) {
     return;
   }
   drawPath();
+}
+
+
+function toastCorner(msg) {
+  let el = $("toastCorner");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "toastCorner";
+    el.className = "toast-corner-box";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastCorner._t);
+  toastCorner._t = setTimeout(() => el.classList.remove("show"), 2200);
 }
 
 function stopPlaying() {
@@ -1897,7 +1918,7 @@ function computeHighlights() {
     const winnerSide = wonTeam === (r.meta?.sideTeam?.T || "A") ? "T" : "CT";
     if (clutch[winnerSide]) {
       const c = clutch[winnerSide];
-      reasons.push(`${c.vs > 2 ? `1v${c.vs}` : "1v2"} 残局翻盘`);
+      reasons.push(`1v${c.vs} 残局获胜`);      // never claim a "comeback" kill count
       score += 40 + c.vs * 5;
       jumpSec = c.at;
     }
@@ -1914,7 +1935,10 @@ function computeHighlights() {
     const perAtt = {};
     ks.forEach((k) => { if (k.attackerSteamid) perAtt[k.attackerSteamid] = (perAtt[k.attackerSteamid] || 0) + 1; });
     const best = Object.entries(perAtt).sort((a, b) => b[1] - a[1])[0];
-    if (best && best[1] >= 3) {
+    const clutchSize = clutch[winnerSide] ? clutch[winnerSide].vs : 6;
+    // inside a clutch the 1vX wording already tells the story; only add K when it matches
+    const showK = best && best[1] >= 3 && (!clutch[winnerSide] || best[1] >= clutchSize);
+    if (showK) {
       reasons.push(`${best[1]}K 单回合`);
       score += 20 + best[1] * 8;
       const firstKill = ks.find((k) => k.attackerSteamid === best[0]);
