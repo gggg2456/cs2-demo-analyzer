@@ -22,7 +22,7 @@ const state = {
   viewMode: "single", focusId: null, teamSide: "T", pathView: "all",
   radarA: null, radarB: null,
   pathRound: 1, pathDetail: null, pathT: 0, pathPlaying: false, pathSpeed: 1, pathRaf: 0,
-  pathZoom: 1, pathPanX: 0, pathPanY: 0,
+  pathZoom: 1, pathPanX: 0, pathPanY: 0, mapMode: "2d",
   currentRound: 1, currentFrameIndex: 0,
   findings: [], llmConfigured: false,
   tone: "coach", live: { round: null, at: 0, text: "" },
@@ -810,6 +810,13 @@ document.querySelectorAll("#teamSeg button").forEach((b) => {
 document.querySelectorAll("#pathViewSeg button").forEach((b) => {
   b.onclick = () => { state.pathView = b.dataset.pv; syncViewUI(); drawPath(); };
 });
+document.querySelectorAll("#mapModeSeg button").forEach((b) => {
+  b.onclick = () => {
+    state.mapMode = b.dataset.mm === "2.5d" ? "2.5d" : "2d";   // never touches round/seconds
+    document.querySelectorAll("#mapModeSeg button").forEach((x) => x.classList.toggle("active", x === b));
+    drawPath();
+  };
+});
 document.querySelectorAll("#heatMode button").forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll("#heatMode button").forEach((x) => x.classList.toggle("active", x === b));
@@ -1560,8 +1567,21 @@ function drawTrailLayer(ctx, frames, idx, targets) {
       ctx.moveTo(dx + 8, dy - 8); ctx.lineTo(dx - 8, dy + 8); ctx.stroke();
       return;
     }
-    // current position
+    // current position + facing arrow (yaw comes from the frame row)
     const cur = pts[pts.length - 1];
+    if (state.mapMode === "2.5d" && state.pathDetail && state.pathDetail.frames) {
+      const f = state.pathDetail.frames[idx];
+      const row = f && f.rows.find((r) => r[0] === pi);
+      if (row && typeof row[5] === "number") {
+        const yaw = (row[5] * Math.PI) / 180;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cur[0], cur[1]);
+        ctx.lineTo(cur[0] + Math.sin(yaw) * 16, cur[1] - Math.cos(yaw) * 16);
+        ctx.stroke();
+      }
+    }
     ctx.fillStyle = color;
     ctx.beginPath(); ctx.arc(cur[0], cur[1], 7, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "rgba(0,0,0,.65)"; ctx.lineWidth = 2;
@@ -1591,6 +1611,17 @@ function drawPath() {
     ctx.translate(cv.width / 2 + state.pathPanX, cv.height / 2 + state.pathPanY);
     ctx.scale(z, z);
     ctx.translate(-cv.width / 2, -cv.height / 2);
+  }
+  if (state.mapMode === "2.5d") {
+    // tilt the ground plane; same coordinates, no extra projection maths.
+    // any canvas failure silently falls back to the flat 2D view.
+    try {
+      ctx.transform(1, 0.20, 0, 0.66, 0, 120);
+    } catch (e) {
+      state.mapMode = "2d";
+      document.querySelectorAll("#mapModeSeg button").forEach((b) =>
+        b.classList.toggle("active", b.dataset.mm === "2d"));
+    }
   }
   if (radarReady) ctx.drawImage(radarImg, 0, 0, RADAR, RADAR);
   else { ctx.fillStyle = "#06090e"; ctx.fillRect(0, 0, RADAR, RADAR); }
@@ -1709,6 +1740,7 @@ function drawPath() {
   updateDynamicStats();
   renderScoreboard();
   renderMapNotice();
+  renderHighlights();
   renderKillFeed();
   renderWeaponFate();
   renderSpecialTitles();
@@ -1719,6 +1751,120 @@ function drawPath() {
 }
 
 
+
+
+/* ---------------- auto highlight rounds (pure replay.json, no new deps) ---------------- */
+function computeHighlights() {
+  const r = state.replay;
+  if (!r || !r.rounds) return [];
+  const kills = r.kills || [];
+  const byRound = new Map();
+  kills.forEach((k) => {
+    if (!byRound.has(k.round)) byRound.set(k.round, []);
+    byRound.get(k.round).push(k);
+  });
+  const avgEff = (() => {
+    const vals = r.rounds.map((rd) => Math.max(rd.T?.efficiency || 0, rd.CT?.efficiency || 0)).filter(Boolean);
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  })();
+
+  const out = [];
+  r.rounds.forEach((rd) => {
+    const ks = (byRound.get(rd.num) || []).slice().sort((a, b) => a.sec - b.sec);
+    if (!ks.length) return;
+    const reasons = [];
+    let score = 0;
+    let jumpSec = ks[0].sec;
+
+    // 1) clutch: last man standing wins
+    const alive = { T: 5, CT: 5 };
+    const clutch = {};
+    ks.forEach((k) => {
+      const vs = (k.victimSide || "").toUpperCase();
+      if (vs === "T" || vs === "CT") alive[vs] = Math.max(0, alive[vs] - 1);
+      const tLeft = alive.T, cLeft = alive.CT;
+      if (tLeft === 1 && cLeft >= 2 && !clutch.T) clutch.T = { side: "T", at: k.sec, vs: cLeft };
+      if (cLeft === 1 && tLeft >= 2 && !clutch.CT) clutch.CT = { side: "CT", at: k.sec, vs: tLeft };
+    });
+    const wonTeam = rd.winTeam;
+    const winnerSide = wonTeam === (r.meta?.sideTeam?.T || "A") ? "T" : "CT";
+    if (clutch[winnerSide]) {
+      const c = clutch[winnerSide];
+      reasons.push(`${c.vs > 2 ? `1v${c.vs}` : "1v2"} 残局翻盘`);
+      score += 40 + c.vs * 5;
+      jumpSec = c.at;
+    }
+
+    // 2) taser / knife kills
+    const special = ks.filter((k) => killKind(k) !== "gun");
+    if (special.length) {
+      reasons.push(special.some((k) => killKind(k) === "taser") ? "⚡ 电击击杀" : "🔪 刀杀");
+      score += 45;
+      jumpSec = special[0].sec;
+    }
+
+    // 3) 3K+
+    const perAtt = {};
+    ks.forEach((k) => { if (k.attackerSteamid) perAtt[k.attackerSteamid] = (perAtt[k.attackerSteamid] || 0) + 1; });
+    const best = Object.entries(perAtt).sort((a, b) => b[1] - a[1])[0];
+    if (best && best[1] >= 3) {
+      reasons.push(`${best[1]}K 单回合`);
+      score += 20 + best[1] * 8;
+      const firstKill = ks.find((k) => k.attackerSteamid === best[0]);
+      if (firstKill) jumpSec = firstKill.sec;
+    }
+
+    // 4) economy comeback (cheap buy beats rich buy)
+    const win = winnerSide === "T" ? rd.T : rd.CT;
+    const lose = winnerSide === "T" ? rd.CT : rd.T;
+    if (win && lose && lose.equipmentAvg > 0 && win.equipmentAvg < lose.equipmentAvg * 0.62) {
+      reasons.push(`经济翻盘 $${Math.round(win.equipmentAvg)} vs $${Math.round(lose.equipmentAvg)}`);
+      score += 25;
+    }
+
+    // 5) abnormal efficiency round
+    const eff = Math.max(rd.T?.efficiency || 0, rd.CT?.efficiency || 0);
+    if (avgEff && eff > avgEff * 2.1 && eff > 600) {
+      reasons.push(`效率异常 ${Math.round(eff)}`);
+      score += 12;
+    }
+
+    if (reasons.length) {
+      out.push({ round: rd.num, score, reasons, sec: jumpSec, kills: ks });
+    }
+  });
+
+  out.sort((a, b) => b.score - a.score || a.round - b.round);
+  return out.slice(0, 5);
+}
+
+function renderHighlights() {
+  const wrap = $("highlightWrap"), host = $("highlightList");
+  if (!wrap || !host) return;
+  if (!state.highlights) state.highlights = computeHighlights();
+  const list = state.highlights;
+  wrap.hidden = !list.length;
+  const hint = $("highlightHint");
+  if (hint) hint.textContent = list.length ? `${list.length} 个` : "";
+  host.innerHTML = "";
+  list.forEach((h) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "hl-row" + (state.pathRound === h.round ? " active" : "");
+    row.innerHTML = `<b>R${h.round}</b><span class="hl-reasons">${h.reasons.slice(0, 3).join(" · ")}</span>` +
+      `<span class="hl-go">${h.sec.toFixed(0)}s ›</span>`;
+    row.onclick = () => {
+      RL.gotoRound(h.round);
+      setTimeout(() => {
+        const k = h.kills.find((x) => Math.abs(x.sec - h.sec) < 0.6) || h.kills[0];
+        state.pathT = Math.max(0, (k ? k.sec : h.sec) - 0.05);
+        state.killFocus = k ? { killer: k.attackerSteamid, victim: k.victimSteamid, sec: k.sec, apx: k.apx, vpx: k.vpx } : null;
+        drawPath();
+      }, 700);
+    };
+    host.appendChild(row);
+  });
+}
 
 /* ---------------- kill feed with weapon provenance ("查枪籍") ---------------- */
 const KILL_WEAPON_LABEL = {
@@ -1896,7 +2042,7 @@ function nadeAt(ev) {
   const cv = $("pathCanvas"), tip = $("pathTooltip");
   if (!cv || !tip) return;
   cv.addEventListener("mousemove", (ev) => {
-    if (state.tab !== "path" || state.pathView === "trail") { tip.hidden = true; return; }
+    if (state.tab !== "path" || state.pathView === "trail" || state.mapMode === "2.5d") { tip.hidden = true; return; }
     const g = nadeAt(ev);
     if (!g) { tip.hidden = true; return; }
     const mm = Math.floor(g.sec / 60), ss = String(Math.floor(g.sec % 60)).padStart(2, "0");

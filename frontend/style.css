@@ -777,3 +777,19 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 }
 .deep-panel::-webkit-scrollbar { display: none; }
 .deep-panel[hidden] { display: none; }
+
+/* highlight rounds */
+.highlight-wrap { padding: 8px 10px 6px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.highlight-list { display: flex; flex-direction: column; gap: 3px; max-height: 132px; overflow-y: auto; scrollbar-width: none; }
+.highlight-list::-webkit-scrollbar { display: none; }
+.hl-row {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 7px;
+  padding: 5px 8px; border-radius: 6px; cursor: pointer; text-align: left;
+  background: #0b131b; border: 1px solid #1b2432; border-left: 3px solid #f5c542;
+  color: #cfd9e7; font: 11.5px/1.3 "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.hl-row:hover { background: #101a24; border-color: var(--accent); }
+.hl-row.active { box-shadow: 0 0 0 1px var(--accent) inset; }
+.hl-row b { color: #ffd257; font-size: 11px; }
+.hl-row .hl-reasons { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c3d0e0; }
+.hl-row .hl-go { color: #6f8299; font-variant-numeric: tabular-nums; font-size: 10.5px; }

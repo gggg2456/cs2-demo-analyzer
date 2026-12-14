@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=69">
+<link rel="stylesheet" href="/static/style.css?v=75">
 </head>
 <body class="hud-page">
 
@@ -125,6 +125,10 @@
             <button data-pv="nade">道具落点</button>
             <button data-pv="all">全部显示</button>
           </div>
+          <div class="seg" id="mapModeSeg" title="2.5D 为 Beta">
+            <button data-mm="2d" class="active">2D</button>
+            <button data-mm="2.5d">2.5D</button>
+          </div>
           <button class="primary small" id="pathPlay">播放</button>
           <label class="inline">速度
             <select id="pathSpeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
@@ -164,6 +168,11 @@
   <div class="live" id="coachLive">
     <div class="live-head"><span class="live-tag">当前局势</span><span class="hint" id="liveMeta"></span></div>
     <p id="liveText">拖动时间轴或选回合，这里会实时点评。</p>
+  </div>
+
+  <div class="highlight-wrap" id="highlightWrap" hidden>
+    <div class="kf-title">🌟 高光回合 <span class="muted" id="highlightHint"></span></div>
+    <div class="highlight-list" id="highlightList"></div>
   </div>
 
   <div class="killfeed-wrap">
@@ -211,6 +220,6 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/replay.js?v=70"></script>
+<script src="/static/replay.js?v=76"></script>
 </body>
 </html>
