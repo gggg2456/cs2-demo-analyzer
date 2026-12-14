@@ -780,7 +780,7 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 
 /* highlight rounds */
 .highlight-wrap { padding: 8px 10px 6px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
-.highlight-list { display: flex; flex-direction: column; gap: 3px; max-height: 132px; overflow-y: auto; scrollbar-width: none; }
+.highlight-list { display: flex; flex-direction: column; gap: 3px; max-height: 190px; overflow-y: auto; scrollbar-width: none; padding-bottom: 2px; }
 .highlight-list::-webkit-scrollbar { display: none; }
 .hl-row {
   display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 7px;
@@ -793,3 +793,10 @@ table.grid td.low::before { content: ""; position: absolute; left: 0; top: 4px; 
 .hl-row b { color: #ffd257; font-size: 11px; }
 .hl-row .hl-reasons { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c3d0e0; }
 .hl-row .hl-go { color: #6f8299; font-variant-numeric: tabular-nums; font-size: 10.5px; }
+
+/* ---- 3D tactical canvas ---- */
+.path-stage .three-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; border-radius: 8px; background: #070b11;
+}
+.path-stage .three-canvas[hidden] { display: none; }

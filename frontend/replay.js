@@ -22,7 +22,7 @@ const state = {
   viewMode: "single", focusId: null, teamSide: "T", pathView: "all",
   radarA: null, radarB: null,
   pathRound: 1, pathDetail: null, pathT: 0, pathPlaying: false, pathSpeed: 1, pathRaf: 0,
-  pathZoom: 1, pathPanX: 0, pathPanY: 0, mapMode: "2d",
+  pathZoom: 1, pathPanX: 0, pathPanY: 0, mapMode: "2d", highlightEnd: null,
   currentRound: 1, currentFrameIndex: 0,
   findings: [], llmConfigured: false,
   tone: "coach", live: { round: null, at: 0, text: "" },
@@ -812,11 +812,91 @@ document.querySelectorAll("#pathViewSeg button").forEach((b) => {
 });
 document.querySelectorAll("#mapModeSeg button").forEach((b) => {
   b.onclick = () => {
-    state.mapMode = b.dataset.mm === "2.5d" ? "2.5d" : "2d";   // never touches round/seconds
+    const want = b.dataset.mm === "3d" ? "3d" : "2d";
+    if (want === "3d" && !enter3D()) return;      // fallback keeps 2D
+    state.mapMode = want;
     document.querySelectorAll("#mapModeSeg button").forEach((x) => x.classList.toggle("active", x === b));
-    drawPath();
+    $("pathCanvas").hidden = want === "3d";
+    $("threeCanvas").hidden = want !== "3d";
+    if (want === "3d") update3D(); else drawPath();
   };
 });
+
+let threeReady = false, threeInitTried = false;
+
+function enter3D() {
+  const cv = $("threeCanvas"), stage = document.querySelector(".path-stage");
+  if (!cv || !stage) return false;
+  if (threeReady) { RL3D.resize(); return true; }
+  if (!window.RL3D) {
+    toast("3D 引擎还在加载，稍后再试（或刷新页面）");
+    return false;
+  }
+  if (threeInitTried && !threeReady) return false;
+  threeInitTried = true;
+  const radar = state.replay?.radar;
+  if (!radar) { toast("该地图暂不支持雷达显示，3D 不可用"); return false; }
+  const ok = window.RL3D.init({
+    canvas: cv,
+    container: stage,
+    radarUrl: radar.image,
+    landmarks: radar.landmarks || {},
+  });
+  if (!ok) { toast("WebGL 初始化失败，已回退 2D 视图"); return false; }
+  threeReady = true;
+  return true;
+}
+
+function update3D() {
+  if (!threeReady || !window.RL3D) return;
+  const d = state.pathDetail;
+  if (!d || !d.frames?.length) return;
+  const frames = d.frames;
+  const idx = frames.findIndex((f) => f.sec > (state.pathT || 0));
+  const cur = idx === -1 ? frames.length - 1 : Math.max(0, idx - 1);
+  const f = frames[cur];
+  const want = new Set(pathIndices());
+  const players = [];
+  f.rows.forEach((row) => {
+    const pi = row[0];
+    if (!want.has(pi)) return;
+    const p = state.players[pi];
+    if (!p) return;
+    players.push({
+      key: p.steamid, name: p.name, side: p.side, color: playerColor(p),
+      x: row[1], y: row[2], yaw: row[5] || 0, alive: !!row[4], hp: row[3],
+    });
+  });
+  // trails from round start to now
+  const trails = {}, trailColors = {};
+  want.forEach((pi) => {
+    const p = state.players[pi];
+    if (!p) return;
+    const pts = [];
+    for (let i = 0; i <= cur; i++) {
+      const row = frames[i].rows.find((r) => r[0] === pi);
+      if (!row || !row[4]) break;
+      pts.push([row[1], row[2]]);
+    }
+    if (pts.length >= 2) {
+      trails[p.steamid] = pts;
+      trailColors[p.steamid] = state.killFocus && p.steamid === state.killFocus.killer ? "#37e0a0"
+        : state.killFocus && p.steamid === state.killFocus.victim ? "#ff5252" : playerColor(p);
+    }
+  });
+  const nades = (state.pathView === "trail" ? [] : visibleGrenades()).map((g) => ({
+    key: `${d.round}-${g.type}-${g.sec}-${g.thrower}`,
+    type: g.type, x: g.px[0], y: g.px[1],
+    side: g.side, color: g.side === "CT" ? "#3498db" : "#f1c60f",
+    phase: g.phase || 0,
+  }));
+  const kf = state.killFocus;
+  window.RL3D.update({
+    players, trails, trailColors, nades,
+    killLine: kf && kf.apx && kf.vpx ? [kf.apx[0], kf.apx[1], kf.vpx[0], kf.vpx[1]] : null,
+    focusKey: state.viewMode === "single" ? state.focusId : null,
+  });
+}
 document.querySelectorAll("#heatMode button").forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll("#heatMode button").forEach((x) => x.classList.toggle("active", x === b));
@@ -1091,12 +1171,18 @@ function initPath() {
     loadRoundDetail(state.pathRound);
   };
   $("pathPlay").onclick = () => {
-    state.pathPlaying = !state.pathPlaying;
-    $("pathPlay").textContent = state.pathPlaying ? "暂停" : "播放";
-    if (state.pathPlaying) {
-      if (state.pathT >= (state.pathDetail?.duration || 0)) state.pathT = 0;
-      requestAnimationFrame(pathLoop);
+    if (state.pathPlaying) { stopPlaying(); return; }
+    state.pathPlaying = true;
+    $("pathPlay").textContent = "暂停";
+    const dur = state.pathDetail?.duration || 0;
+    const last = state.replay?.meta?.roundCount || state.pathRound;
+    // only rewind when the whole match is already at its very end
+    if (dur && state.pathT >= dur - 0.01) {
+      if (state.pathRound < last) { state.pathT = 0; advanceRound(); return; }
+      state.pathT = 0;
     }
+    state.pathLast = 0;
+    requestAnimationFrame(pathLoop);
   };
   $("pathSpeed").onchange = () => { state.pathSpeed = +$("pathSpeed").value; };
   const scrub = $("pathScrub");
@@ -1104,6 +1190,8 @@ function initPath() {
     scrub.oninput = () => {
       state.pathPlaying = false;
       $("pathPlay").textContent = "播放";
+      state.killFocus = null;
+      state.highlightEnd = null;
       state.pathT = Math.max(0, Math.min(+scrub.value, state.pathDetail?.duration || +scrub.value));
       drawPath();
       updateDynamicStats(true);
@@ -1176,11 +1264,52 @@ function pathLoop(ts) {
   state.pathRaf = requestAnimationFrame(pathLoop);
   const dt = state.pathLast ? (ts - state.pathLast) / 1000 : 0;
   state.pathLast = ts;
+  const dur = state.pathDetail?.duration || 0;
+
+  // a highlight replay stops 1.5s after the kill instead of running to the round end
+  if (state.highlightEnd != null && state.pathT + dt * state.pathSpeed >= state.highlightEnd) {
+    state.pathT = state.highlightEnd;
+    stopPlaying();
+    state.highlightEnd = null;
+    toast("高光片段播放结束", 2200);
+    drawPath();
+    return;
+  }
+
   state.pathT += dt * state.pathSpeed;
-  if (state.pathT >= (state.pathDetail?.duration || 0)) {
-    state.pathT = 0;
+  if (dur && state.pathT >= dur) {
+    const last = state.replay?.meta?.roundCount || state.pathRound;
+    if (state.pathRound < last) {
+      state.pathT = 0;
+      advanceRound();
+      return;
+    }
+    state.pathT = dur;
+    stopPlaying();
+    toast("比赛回放结束", 3600);
+    drawPath();
+    return;
   }
   drawPath();
+}
+
+function stopPlaying() {
+  state.pathPlaying = false;
+  const btn = $("pathPlay");
+  if (btn) btn.textContent = "播放";
+  state.pathLast = 0;
+}
+
+async function advanceRound() {
+  const next = (state.pathRound || 1) + 1;
+  const last = state.replay?.meta?.roundCount || next;
+  if (next > last) { stopPlaying(); toast("比赛回放结束", 3600); return; }
+  await loadRoundDetail(next, { resetTime: true });
+  // keep playing through the round boundary
+  if (state.pathPlaying) {
+    state.pathLast = 0;
+    requestAnimationFrame(pathLoop);
+  }
 }
 
 function frameAt(frames, t) {
@@ -1569,19 +1698,6 @@ function drawTrailLayer(ctx, frames, idx, targets) {
     }
     // current position + facing arrow (yaw comes from the frame row)
     const cur = pts[pts.length - 1];
-    if (state.mapMode === "2.5d" && state.pathDetail && state.pathDetail.frames) {
-      const f = state.pathDetail.frames[idx];
-      const row = f && f.rows.find((r) => r[0] === pi);
-      if (row && typeof row[5] === "number") {
-        const yaw = (row[5] * Math.PI) / 180;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(cur[0], cur[1]);
-        ctx.lineTo(cur[0] + Math.sin(yaw) * 16, cur[1] - Math.cos(yaw) * 16);
-        ctx.stroke();
-      }
-    }
     ctx.fillStyle = color;
     ctx.beginPath(); ctx.arc(cur[0], cur[1], 7, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "rgba(0,0,0,.65)"; ctx.lineWidth = 2;
@@ -1612,17 +1728,8 @@ function drawPath() {
     ctx.scale(z, z);
     ctx.translate(-cv.width / 2, -cv.height / 2);
   }
-  if (state.mapMode === "2.5d") {
-    // tilt the ground plane; same coordinates, no extra projection maths.
-    // any canvas failure silently falls back to the flat 2D view.
-    try {
-      ctx.transform(1, 0.20, 0, 0.66, 0, 120);
-    } catch (e) {
-      state.mapMode = "2d";
-      document.querySelectorAll("#mapModeSeg button").forEach((b) =>
-        b.classList.toggle("active", b.dataset.mm === "2d"));
-    }
-  }
+  // 3D mode draws through Three.js, not on this canvas
+  if (state.mapMode === "3d") { update3D(); return; }
   if (radarReady) ctx.drawImage(radarImg, 0, 0, RADAR, RADAR);
   else { ctx.fillStyle = "#06090e"; ctx.fillRect(0, 0, RADAR, RADAR); }
   drawLandmarks(ctx);
@@ -1850,15 +1957,23 @@ function renderHighlights() {
   list.forEach((h) => {
     const row = document.createElement("button");
     row.type = "button";
-    row.className = "hl-row" + (state.pathRound === h.round ? " active" : "");
+    row.className = "hl-row" + (state.activeHighlight === h.round ? " active" : "");
     row.innerHTML = `<b>R${h.round}</b><span class="hl-reasons">${h.reasons.slice(0, 3).join(" · ")}</span>` +
       `<span class="hl-go">${h.sec.toFixed(0)}s ›</span>`;
     row.onclick = () => {
+      host.querySelectorAll(".hl-row").forEach((x) => x.classList.toggle("active", x === row));
+      state.activeHighlight = h.round;
       RL.gotoRound(h.round);
       setTimeout(() => {
         const k = h.kills.find((x) => Math.abs(x.sec - h.sec) < 0.6) || h.kills[0];
         state.pathT = Math.max(0, (k ? k.sec : h.sec) - 0.05);
         state.killFocus = k ? { killer: k.attackerSteamid, victim: k.victimSteamid, sec: k.sec, apx: k.apx, vpx: k.vpx } : null;
+        state.highlightEnd = (state.pathT || 0) + 1.5;
+        state.pathPlaying = true;
+        const btn = $("pathPlay");
+        if (btn) btn.textContent = "暂停";
+        state.pathLast = 0;
+        requestAnimationFrame(pathLoop);
         drawPath();
       }, 700);
     };
@@ -2863,7 +2978,10 @@ function bindMapView() {
   cv.addEventListener("pointerup", () => { drag = null; });
   cv.addEventListener("pointercancel", () => { drag = null; });
 
-  $("pathResetView")?.addEventListener("click", resetMapView);
+  $("pathResetView")?.addEventListener("click", () => {
+    if (state.mapMode === "3d" && window.RL3D && threeReady) window.RL3D.resetCamera();
+    else resetMapView();
+  });
 }
 
 function isTypingTarget(el) {

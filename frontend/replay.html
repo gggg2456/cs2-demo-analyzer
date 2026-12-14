@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=75">
+<link rel="stylesheet" href="/static/style.css?v=82">
 </head>
 <body class="hud-page">
 
@@ -125,9 +125,9 @@
             <button data-pv="nade">道具落点</button>
             <button data-pv="all">全部显示</button>
           </div>
-          <div class="seg" id="mapModeSeg" title="2.5D 为 Beta">
+          <div class="seg" id="mapModeSeg" title="3D 战术沙盘（本地 Three.js）">
             <button data-mm="2d" class="active">2D</button>
-            <button data-mm="2.5d">2.5D</button>
+            <button data-mm="3d">3D</button>
           </div>
           <button class="primary small" id="pathPlay">播放</button>
           <label class="inline">速度
@@ -139,6 +139,7 @@
         </div>
         <div class="canvas-stage path-stage">
           <canvas id="pathCanvas" width="1024" height="1024"></canvas>
+          <canvas id="threeCanvas" class="three-canvas" hidden></canvas>
           <button class="map-reset" id="pathResetView" type="button" title="重置视角">🎯</button>
           <div id="pathTooltip" class="path-tooltip" hidden></div>
           <div id="nadeLegend" class="nade-legend" hidden>
@@ -220,6 +221,13 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<script src="/static/replay.js?v=76"></script>
+<script type="importmap">
+{"imports": {
+  "three": "/assets/vendor/three.module.js",
+  "three/addons/": "/assets/vendor/"
+}}
+</script>
+<script type="module" src="/static/three-view.js"></script>
+<script src="/static/replay.js?v=81"></script>
 </body>
 </html>
