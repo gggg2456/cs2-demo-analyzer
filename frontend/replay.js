@@ -585,6 +585,7 @@ $("tabs").addEventListener("click", (e) => {
   document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.dataset.panel !== state.tab; });
   if (state.tab === "heatmap") drawHeatmap();
   if (state.tab === "radar") renderRadar();
+  if (state.tab === "teach") renderSiteTeach();
   if (state.tab === "path") {
     // never reload / reset here: only redraw the frame the user was already on
     if (state.pathDetail && state.pathDetail.round === state.pathRound) {
@@ -819,6 +820,13 @@ document.querySelectorAll("#mapModeSeg button").forEach((b) => {
     $("pathCanvas").hidden = want === "3d";
     $("threeCanvas").hidden = want !== "3d";
     if (want === "3d") update3D(); else drawPath();
+  };
+});
+
+document.querySelectorAll("#teachSeg button").forEach((b) => {
+  b.onclick = () => {
+    state.teashSite = b.dataset.site === "B" ? "B" : "A";
+    renderSiteTeach();
   };
 });
 
@@ -3046,6 +3054,301 @@ function bindKeyboardShortcuts() {
 }
 
 
+/* ------------------------------------------------------------------ site teach */
+function _med(vals) {
+  const a = vals.filter((v) => typeof v === "number" && !isNaN(v)).slice().sort((x, y) => x - y);
+  if (!a.length) return null;
+  const m = a.length >> 1;
+  return a.length % 2 ? a[m] : Math.round(((a[m - 1] + a[m]) / 2) * 10) / 10;
+}
+
+const BUY_LABEL = { pisto: "手枪局", pistl: "手枪局", isto: "手枪局", pisto: "手枪局", pstol: "手枪局", eco: "经济局", force: "强起", full: "满编" };
+function buyLabel(b) {
+  const k = String(b || "");
+  return BUY_LABEL[k] || (k.includes("pist") || k.includes("isto") ? "手枪局" : (k || "?"));
+}
+
+function computeSiteTeach() {
+  const r = state.replay;
+  const res = { A: null, B: null };
+  if (!r) return res;
+  const lm = (r.radar && r.radar.landmarks) || {};
+  const plants = r.plants || [];
+  const grenades = r.grenades || [];
+  const positions = r.positions || [];
+  const rounds = r.rounds || [];
+  const kills = r.kills || [];
+  const players = state.players || [];
+  const sitePx = (site) => (site === "A" ? lm.bombA : lm.bombB) || null;
+
+  ["A", "B"].forEach((site) => {
+    const sp = sitePx(site);
+    const items = [];
+    const smokesAll = [];
+    rounds.forEach((rd) => {
+      const plant = plants.find((x) => x.round === rd.num && x.site === site);
+      if (!plant) return;
+      const aSide = rd.teamASide || "T";
+      const tIdx = [];
+      players.forEach((p, i) => {
+        const team = p.team || (p.side === "T" ? "A" : "B");
+        const side = team === "A" ? aSide : (aSide === "T" ? "CT" : "T");
+        if (side === "T") tIdx.push(i);
+      });
+      const utils = grenades.filter((g) => g.round === rd.num && g.side === "T" && g.sec <= plant.sec + 3);
+      const counts = { smoke: 0, flash: 0, fire: 0, he: 0 };
+      utils.forEach((g) => { if (counts[g.type] != null) counts[g.type] += 1; });
+      utils.filter((g) => g.type === "smoke").forEach((g) => smokesAll.push({ x: g.px[0], y: g.px[1], sec: g.sec }));
+
+      let entrySec = null;
+      if (sp) {
+        const pos = positions.find((p) => p.round === rd.num);
+        for (const fr of (pos ? pos.frames : [])) {
+          let hit = false;
+          for (const row of fr.rows) {
+            if (tIdx.indexOf(row[0]) < 0 || !row[4]) continue;
+            const dx = row[1] - sp[0], dy = row[2] - sp[1];
+            if (Math.hypot(dx, dy) <= 190) { hit = true; break; }
+          }
+          if (hit) { entrySec = fr.sec; break; }
+        }
+      }
+      const postKills = kills.filter((k) => k.round === rd.num && k.attackerSide === "T" && k.sec > plant.sec).length;
+      items.push({
+        num: rd.num,
+        buy: rd.T?.buy || "",
+        equip: Math.round(rd.T?.equipmentAvg ?? 0),
+        counts,
+        firstUtil: utils.length ? Math.min(...utils.map((g) => g.sec)) : null,
+        entrySec,
+        plantSec: plant.sec,
+        planter: (plant.player || "").trim(),
+        postKills,
+        win: rd.winner === "T",
+      });
+    });
+
+    const clusters = [];
+    smokesAll.forEach((sp2) => {
+      const hit = clusters.find((c) => Math.hypot(c.x - sp2.x, c.y - sp2.y) <= 100);
+      if (hit) {
+        hit.n += 1;
+        hit.x = (hit.x * (hit.n - 1) + sp2.x) / hit.n;
+        hit.y = (hit.y * (hit.n - 1) + sp2.y) / hit.n;
+      } else {
+        clusters.push({ x: sp2.x, y: sp2.y, n: 1 });
+      }
+    });
+    clusters.sort((a, b) => b.n - a.n);
+
+    const n = items.length;
+    const avg = (key) => n
+      ? Math.round((items.reduce((s2, it) => s2 + (it.counts[key] || 0), 0) / n) * 10) / 10
+      : 0;
+    res[site] = {
+      site, count: n,
+      winCount: items.filter((x) => x.win).length,
+      avg: { smoke: avg("smoke"), flash: avg("flash"), fire: avg("fire"), he: avg("he") },
+      entryMed: _med(items.map((x) => x.entrySec)),
+      plantMed: _med(items.map((x) => x.plantSec)),
+      firstUtilMed: _med(items.map((x) => x.firstUtil)),
+      postKillAvg: n ? Math.round((items.reduce((s2, it) => s2 + it.postKills, 0) / n) * 10) / 10 : 0,
+      smokeSpots: clusters.slice(0, 3),
+      items: items.sort((a, b) => a.num - b.num),
+    };
+  });
+  return res;
+}
+
+
+/* ---------------- site teaching videos (Bilibili search via local backend) ---------------- */
+function _tvKey(map, site) { return `${map}|${site}`; }
+
+function ensureSiteVideos(map, site) {
+  if (!state.teashVideoCache) state.teashVideoCache = {};
+  if (!state.teashVideoPending) state.teashVideoPending = {};
+  const key = _tvKey(map, site);
+  if (state.teashVideoCache[key] || state.teashVideoPending[key]) return;
+  state.teashVideoPending[key] = true;
+  fetch(`/api/site-videos?map=${map}&site=${site}`)
+    .then((r) => r.json())
+    .then((d) => {
+      state.teashVideoCache[key] = d || { videos: [] };
+      delete state.teashVideoPending[key];
+      if (state.tab === "teach") renderSiteVideos();
+    })
+    .catch(() => {
+      state.teashVideoCache[key] = { videos: [], fallback: true };
+      delete state.teashVideoPending[key];
+      if (state.tab === "teach") renderSiteVideos();
+    });
+}
+
+function renderSiteVideos() {
+  const host = $("teachVideoList");
+  if (!host) return;
+  const map = (state.replay && state.replay.map) || "";
+  const site = state.teashSite || "A";
+  const key = _tvKey(map, site);
+  ensureSiteVideos(map, site);
+  const d = (state.teashVideoCache || {})[key];
+  const hint = $("teachVideoHint");
+  host.innerHTML = "";
+  if (!d) {
+    host.innerHTML = '<div class="tv-empty">正在 B站 搜索该点位的爆点视频…</div>';
+    if (hint) hint.textContent = "搜索中…";
+    return;
+  }
+  const vids = d.videos || [];
+  if (hint) hint.textContent = vids.length
+    ? `${d.cached ? "B站搜索（缓存）" : "B站搜索"} · 关键词「${d.keyword || ""}」`
+    : "没有搜到相关视频";
+  if (!vids.length) {
+    host.innerHTML = '<div class="tv-empty">没有搜到相关视频。</div>';
+  } else {
+    vids.forEach((v) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "tv-row";
+      const dur = v.duration || 0;
+      const mm = Math.floor(dur / 60);
+      const ss = String(Math.floor(dur % 60)).padStart(2, "0");
+      const play = v.play >= 10000 ? `${(v.play / 10000).toFixed(1)}万` : String(v.play || 0);
+      row.innerHTML =
+        `<span class="tv-t">${v.title || ""}</span>` +
+        `<span class="tv-m">${v.author || ""} · ▶ ${play} · ${mm}:${ss}</span>`;
+      row.onclick = () => { window.open(v.url, "_blank", "noopener"); };
+      host.appendChild(row);
+    });
+  }
+  const searchUrl = d.searchUrl || "";
+  if (searchUrl) {
+    const more = document.createElement("a");
+    more.className = "tv-link";
+    more.href = searchUrl;
+    more.target = "_blank";
+    more.rel = "noopener";
+    more.textContent = "去 B站 搜更多 ›";
+    host.appendChild(more);
+  }
+}
+
+const TEATCH_BASICS = [
+  "满编再爆点：5 人同起，道具不全先打默认，等钱到位再合队。",
+  "先默认后集中：开局 15 秒控中路，听到包点附近脚步再集体转点。",
+  "先烟后闪：烟封 CT 支援口与包点掩体，闪给进点的人，别先闪光后烟。",
+  "同进同出：至少 3 人同一时间进点，宁可等齐，不要一个人先进去送。",
+  "下包要安全：下包前清包点、留 1 人架 CT 支援；下完立刻找掩体。",
+  "守包靠交叉：枪口错开，用剩余烟/火续时间等回防，别挤在一起。",
+];
+
+function renderSiteTeach() {
+  if (!state.replay) return;
+  if (!state.teash) state.teash = computeSiteTeach();
+  const site = state.teashSite || "A";
+  const d = state.teash[site];
+  document.querySelectorAll("#teachSeg button").forEach((b) => b.classList.toggle("active", b.dataset.site === site));
+  const hint = $("teachHint");
+  if (hint) {
+    hint.textContent = d && d.count
+      ? `本场 ${site} 点 ${d.count} 个下包回合 · 进攻方胜 ${d.winCount}（${Math.round((d.winCount / d.count) * 100)}%）`
+      : `本场没有下包在 ${site} 点的回合`;
+  }
+
+  const stepsHost = $("teachSteps");
+  if (stepsHost) {
+    stepsHost.innerHTML = "";
+    if (!d || !d.count) {
+      stepsHost.innerHTML = '<div class="teach-empty">本场没有下包在该点的回合，切另一个点看看。</div>';
+    } else {
+      const buuys = {};
+      d.items.forEach((it) => { buuys[it.buy] = (buuys[it.buy] || 0) + 1; });
+      const mainBuy = Object.entries(buuys).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+      const f1 = (v, u = "s") => (v == null ? "—" : `${v}${u}`);
+      const steps = [
+        ["买起", `${buyLabel(mainBuy) || "—"}`, "看经济档位：全起 / 强起 / eco，别半买半不买。"],
+        ["默认站位", "5 人同场", "开局控中路，15 秒内别暴露主攻方向。"],
+        ["道具准备", `烟 ${d.avg.smoke} · 闪 ${d.avg.flash} · 火 ${d.avg.fire}`,
+          `第一颗道具平均在第 ${f1(d.firstUtilMed)} 出手。`],
+        ["同步进点", `约 ${f1(d.entryMed)}`, "至少 3 人同时进包点（进入 190px 邻域）。"],
+        ["下包", `约 ${f1(d.plantMed)}`, "清完包点再下，留 1 人架 CT 支援。"],
+        ["守包", `下包后击杀 ${d.postKillAvg}`, "下完找掩体，枪口错开，用烟/火续时间。"],
+      ];
+      steps.forEach(([t, m, x], i) => {
+        const card = document.createElement("div");
+        card.className = "ts-step";
+        card.innerHTML = `<span class="ts-n">${i + 1}</span>` +
+          `<div class="ts-b"><b>${t}</b><i>${m}</i></div>` +
+          `<p>${x}</p>`;
+        stepsHost.appendChild(card);
+      });
+    }
+  }
+
+  const dataHost = $("teachData");
+  if (dataHost) {
+    if (!d || !d.count) {
+      dataHost.innerHTML = "";
+    } else {
+      const buList = {};
+      d.items.forEach((it) => { buList[buyLabel(it.buy)] = (buList[buyLabel(it.buy)] || 0) + 1; });
+      const spots = d.smokeSpots.length
+        ? d.smokeSpots.map((s2, i) => `<li>烟位 ${i + 1}：(${Math.round(s2.x)}, ${Math.round(s2.y)}) × ${s2.n}</li>`).join("")
+        : "<li>本场没有 T 方烟雾记录</li>";
+      dataHost.innerHTML = `<h4>本场数据 · ${site} 点</h4>` +
+        `<div class="td-line">样本 <b>${d.count}</b> 回合，进攻方胜 <b>${d.winCount}</b>` +
+        `<span class="muted">${d.count < 3 ? "（样本少，仅供参考）" : ""}</span></div>` +
+        `<div class="td-line">买起：${Object.entries(buList).map(([k, v]) => `${k} ${v}`).join(" · ")}</div>` +
+        `<div class="td-line">常用烟位：</div><ul class="td-list">${spots}</ul>`;
+    }
+  }
+
+  const basHost = $("teachBasics");
+  if (basHost) {
+    basHost.innerHTML = `<h4>基础爆点进攻 <span class="muted">（通用原则）</span></h4>` +
+      `<ol class="td-list">${TEATCH_BASICS.map((x) => `<li>${x}</li>`).join("")}</ol>`;
+  }
+
+  renderSiteVideos();
+
+  const rowsHost = $("teachRounds");
+  if (rowsHost) {
+    rowsHost.innerHTML = "";
+    if (!d || !d.count) return;
+    d.items.forEach((it) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "tr-row" + (it.win ? " win" : "");
+      const cs = `烟${it.counts.smoke} 闪${it.counts.flash} 火${it.counts.fire}`;
+      row.innerHTML =
+        `<b>R${it.num}</b>` +
+        `<span class="tr-buy">${buyLabel(it.buy)}</span>` +
+        `<span class="tr-uties">${cs}</span>` +
+        `<span class="tr-time">进点 ${it.entrySec == null ? "—" : `${it.entrySec}s`} · 下包 ${it.plantSec}s</span>` +
+        `<span class="tr-res">${it.win ? "胜" : "负"}</span>`;
+      row.onclick = () => {
+        const jump = Math.max(0, (it.entrySec == null ? (it.firstUtil ?? it.plantSec) : it.entrySec) - 3);
+        document.querySelector("#tabs button[data-tab=path]")?.click();
+        document.querySelector("#viewSeg button[data-view=team]")?.click();
+        document.querySelector("#teamSeg button[data-team=T]")?.click();
+        document.querySelector("#pathViewSeg button[data-pv=all]")?.click();
+        RL.gotoRound(it.num);
+        const started = Date.now();
+        const timer = setInterval(() => {
+          const dd = RL.state.pathDetail;
+          if (dd && dd.round === it.num && RL.state.pathRound === it.num) {
+            clearInterval(timer);
+            RL.seekPath(jump);
+          } else if (Date.now() - started > 5000) {
+            clearInterval(timer);
+          }
+        }, 120);
+      };
+      rowsHost.appendChild(row);
+    });
+  }
+}
+
 window.RL = {
   state,
   boot,
@@ -3062,6 +3365,9 @@ window.RL = {
   gunLabel,
   cleanWeaponName,
   computeDynamic,
+  computeSiteTeach,
+  renderSiteTeach,
+  renderSiteVideos,
   killKind,
   nadeDebug: () => ({
     active: visibleGrenades().map((g) => ({ type: g.type, thrower: g.thrower, sec: g.sec, age: +g.age.toFixed(2) })),

@@ -252,6 +252,417 @@ def health():
                     "engine": "awpy + polars", "maps": sorted(MAPS.keys())})
 
 
+
+# ------------------------------------------------------------------ site teach videos
+SITE_MAP_NAMES = {
+    "de_dust2": "dust2", "de_mirage": "mirage", "de_inferno": "inferno",
+    "de_nuke": "nuke", "de_ancient": "ancient", "de_anubis": "anubis",
+    "de_overpass": "overpass", "de_train": "train", "de_vertigo": "vertigo",
+}
+SITE_VIDEO_TTL = 7 * 24 * 3600
+
+
+def _site_video_cache_path():
+    return paths.DATA / "site_videos.json"
+
+
+def _site_video_cache_read():
+    for cand in (_site_video_cache_path(), paths.RES / "data" / "site_videos.json"):
+        try:
+            return json.loads(cand.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+    return {}
+
+
+def _site_video_cache_write(cache):
+    try:
+        paths.DATA.mkdir(parents=True, exist_ok=True)
+        _site_video_cache_path().write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        log.exception("site video cache write failed")
+
+
+def _strip_tags(text):
+    out = re.sub(r"<[^>]*>", "", str(text or ""))
+    return out.replace("&quot;", '"').replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").strip()
+
+
+
+def _dur_seconds(val):
+    """Bilibili returns durations like '6:34' or '1:02:13'."""
+    if isinstance(val, (int, float)):
+        return int(val)
+    parts = [x for x in re.split(r"[^0-9]", str(val or "0")) if x]
+    if not parts:
+        return 0
+    try:
+        nums = [int(x) for x in parts]
+    except Exception:
+        return 0
+    sec = 0
+    for n in nums:
+        sec = sec * 60 + n
+    return sec
+
+
+def _bili_video_search(keyword, page=1):
+    """Search Bilibili for videos; returns [] on any problem."""
+    try:
+        from urllib.parse import quote as _uq
+        u = ("https://api.bilibili.com/x/web-interface/search/all?keyword="
+             + _uq(keyword) + f"&page={page}")
+        r = requests.get(u, headers=UA, timeout=8)
+        if not r.ok:
+            return []
+        d = r.json()
+        vids = ((d.get("data") or {}).get("result") or {}).get("video") or []
+        out = []
+        for v in vids:
+            bvid = (v.get("bvid") if hasattr(v, "get") else "") or ""
+            if not bvid:
+                continue
+            pic = str(v.get("pic") or v.get("cover") or "")
+            if pic.startswith("//"):
+                pic = "https:" + pic
+            out.append({
+                "bvid": bvid,
+                "title": _strip_tags(v.get("title")),
+                "author": str(v.get("author") or ""),
+                "play": int(v.get("play") or 0),
+                "duration": _dur_seconds(v.get("duration")),
+                "pic": pic,
+                "url": f"https://www.bilibili.com/video/{bvid}",
+            })
+        return out
+    except Exception as exc:
+        log.info("bili search failed (%s): %s", keyword, type(exc).__name__)
+        return []
+
+
+def _site_videos_lookup(map_name, site):
+    short = SITE_MAP_NAMES.get(map_name) or map_name.replace("de_", "")
+    sl = short.lower()
+    site_l = site.lower()
+    kws = [f"{short} {site}点 爆点教学", f"{short} {site}点 爆点", f"{short} {site}区 进点"]
+    for kw in kws:
+        raw = _bili_video_search(kw)
+        if not raw:
+            continue
+        seen, items = set(), []
+        for v in raw:
+            t = v["title"].lower()
+            if sl in t and v["bvid"] not in seen:
+                seen.add(v["bvid"])
+                items.append(v)
+        if len(items) < 4:
+            # map name missing in title: accept explicit site words like "A点 / B区 / A大"
+            for v in raw:
+                t = v["title"].lower()
+                if v["bvid"] in seen:
+                    continue
+                if any(f"{site_l}{x}" in t for x in ("点", "区", "大", "门", "包")):
+                    seen.add(v["bvid"])
+                    items.append(v)
+        if items:
+            items.sort(key=lambda v: (-v["play"], -v["duration"]))
+            return items[:6], kw
+    return [], (kws[0] if kws else "")
+
+
+def _search_url(kw):
+    import urllib.parse as _up
+    return "https://search.bilibili.com/all?keyword=" + _up.quote(kw or "")
+
+
+@app.get("/api/site-videos")
+def site_videos():
+    map_name = (request.args.get("map") or "").strip().lower()
+    site = (request.args.get("site") or "A").strip().upper()
+    refresh = request.args.get("refresh") == "1"
+    if site not in ("A", "B"):
+        site = "A"
+    key = f"{map_name}|{site}"
+    cache = _site_video_cache_read()
+    entry = cache.get(key) or {}
+    ts = entry.get("ts") or 0
+    fresh = bool(entry) and (time.time() - ts < SITE_VIDEO_TTL)
+    no_internet = os.environ.get("ROUNDLAB_NO_NET") == "1"
+
+    if entry and fresh and not refresh:
+        ekw = entry.get("keyword") or f"{map_name} {site}点 爆点教学"
+        return jsonify({"videos": entry.get("videos") or [], "keyword": ekw,
+                        "cached": True, "fallback": False, "searchUrl": _search_url(ekw)})
+
+    if no_internet:
+        vids = entry.get("videos") or []
+        kw = entry.get("keyword") or f"{map_name} {site}点 爆点教学"
+        return jsonify({"videos": vids, "keyword": kw, "cached": bool(vids), "fallback": not vids,
+                        "searchUrl": _search_url(kw), "offline": True})
+
+    vids, kw = _site_videos_lookup(map_name, site)
+    if vids:
+        cache[key] = {"ts": int(time.time()), "videos": vids, "keyword": kw}
+        _site_video_cache_write(cache)
+        return jsonify({"videos": vids, "keyword": kw, "cached": False, "fallback": False,
+                        "searchUrl": _search_url(kw)})
+    # network failed or no hits -> cached fallback
+    if entry.get("videos"):
+        return jsonify({"videos": entry.get("videos"), "keyword": entry.get("keyword") or kw,
+                        "cached": True, "fallback": True, "searchUrl": _search_url(kw)})
+    return jsonify({"videos": [], "keyword": kw, "cached": False, "fallback": True,
+                    "searchUrl": _search_url(kw)})
+
+
+
+@app.get("/api/utility-teach")
+def utility_teach():
+    for cand in (paths.DATA / "utility_teach.json", paths.RES / "data" / "utility_teach.json"):
+        try:
+            return jsonify(json.loads(cand.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+    return jsonify({"maps": []})
+
+
+def _steam_xml(steamid, timeout=4):
+    try:
+        r = requests.get(f"https://steamcommunity.com/id/{steamid}/?xml=1", headers=UA, timeout=timeout)
+        if r.ok and len(r.content) > 80:
+            return r.content
+    except Exception:
+        pass
+    return None
+
+
+@app.get("/api/steam-profile")
+def steam_profile():
+    sid = (request.args.get("steamid") or "").strip()
+    if not re.fullmatch(r"\d{8,20}", sid):
+        return jsonify({"ok": False, "error": "SteamID64 格式不对"}), 400
+    data = _steam_xml(sid)
+    if data:
+        text = data.decode("utf-8", "ignore")
+        mn = re.search(r"<nickname>([^<]+)</nickname>", text, re.I)
+        nick = mn.group(1).strip() if mn else ""
+        return jsonify({"ok": True, "offine": False, "steamid": sid, "nick": nick})
+    return jsonify({"ok": False, "offine": True, "steamid": sid,
+                    "reason": "无法连接 Steat 社区（离线或平台不可达）"})
+
+
+@app.get("/api/steam-inventory")
+def steam_inventory():
+    sid = (request.args.get("steamid") or "").strip()
+    if not re.fullmatch(r"\d{8,20}", sid):
+        return jsonify({"ok": False, "error": "SteamID64 格式不对"}), 400
+    items = []
+    try:
+        r = requests.get(f"https://steamcommunity.com/inventory/{sid}/730/2?xml=1", headers=UA, timeout=4)
+        if r.ok and len(r.content) > 100:
+            text = r.content.decode("utf-8", "ignore")
+            try:
+                d = json.loads(text)
+            except Exception:
+                d = None
+            raw_items = (d.get("items") if d and hasattr(d, "get") else None) or []
+            for it in raw_items[:300]:
+                items.append({"name": it.get("market_hash_name") or it.get("name") or "?",
+                              "price": float(it.get("price") or it.get("lowest_price") or 0)})
+            if items:
+                return jsonify({"ok": True, "offine": False, "steamid": sid, "items": items})
+    except Exception:
+        pass
+    return jsonify({"ok": False, "offine": True, "steamid": sid, "items": [],
+                    "reason": "无法连接 Steat 社区（离线或平台不可达），可先手动记录库存与价格"})
+
+
+
+# ------------------------------------------------------------------ utility tutorial videos (online)
+UTIL_MAP_ALIAS = {
+    "de_dust2": ["dust2", "沙二", "炙热沙城", "沙城"],
+    "de_mirage": ["mirage", "荒漠迷城", "米垃圾", "迷城"],
+    "de_inferno": ["inferno", "炼狱", "小镇"],
+    "de_nuke": ["nuke", "核子"],
+    "de_ancient": ["ancient", "远古"],
+    "de_anubis": ["anubis", "阿努比斯"],
+}
+UTIL_VIDEO_TTL = 7 * 24 * 3600
+
+
+def _utility_videos_cache_read():
+    for cand in (paths.DATA / "utility_videos.json", paths.RES / "data" / "utility_videos.json"):
+        try:
+            return json.loads(cand.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+    return {}
+
+
+def _utility_videos_cache_write(cache):
+    try:
+        paths.DATA.mkdir(parents=True, exist_ok=True)
+        (paths.DATA / "utility_videos.json").write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        log.exception("utility videos cache write failed")
+
+
+def _utility_videos_lookup(map_name):
+    al = UTIL_MAP_ALIAS.get(map_name) or [(map_name or "").replace("de_", "")]
+    kwd = al[0]
+    kws = [f"{kwd} 道具教学", f"{kwd} 烟 闪 火 教学", f"{kwd} 道具"]
+    for kw in kws:
+        raw = _bili_video_search(kw)
+        if not raw:
+            continue
+        seen, items = set(), []
+        for v in raw:
+            t = v["title"].lower()
+            if any(a.lower() in t for a in al) and v["bvid"] not in seen:
+                seen.add(v["bvid"])
+                items.append(v)
+        if len(items) >= 3:
+            items.sort(key=lambda v: (-v["play"], -v["duration"]))
+            return items[:8], kw
+    # last resort: no map-name hits at all -> return the first keyword's top map-relevant results
+    raw = _bili_video_search(kws[0])
+    seen, items = set(), []
+    for v in raw:
+        if v["bvid"] not in seen:
+            seen.add(v["bvid"])
+            items.append(v)
+    items.sort(key=lambda v: (-v["play"], -v["duration"]))
+    return items[:6], kws[0]
+
+
+@app.get("/api/utility-videos")
+def utility_videos():
+    map_name = (request.args.get("map") or "").strip().lower()
+    refresh = request.args.get("refresh") == "1"
+    cache = _utility_videos_cache_read()
+    entry = cache.get(map_name) or {}
+    fresh = bool(entry) and (time.time() - (entry.get("ts") or 0) < UTIL_VIDEO_TTL)
+    no_internet = os.environ.get("ROUNDLAB_NO_NET") == "1"
+    if entry and fresh and not refresh:
+        ekw = entry.get("keyword") or ""
+        return jsonify({"map": map_name, "videos": entry.get("videos") or [], "keyword": ekw,
+                        "cached": True, "offline": False, "searchUrl": _search_url(ekw)})
+    if no_internet:
+        vids = entry.get("videos") or []
+        kw = entry.get("keyword") or ""
+        return jsonify({"map": map_name, "videos": vids, "keyword": kw,
+                        "cached": bool(vids), "offline": True, "searchUrl": _search_url(kw)})
+    vids, kw = _utility_videos_lookup(map_name)
+    if vids:
+        cache[map_name] = {"ts": int(time.time()), "videos": vids, "keyword": kw}
+        _utility_videos_cache_write(cache)
+        return jsonify({"map": map_name, "videos": vids, "keyword": kw,
+                        "cached": False, "offline": False, "searchUrl": _search_url(kw)})
+    if entry.get("videos"):
+        return jsonify({"map": map_name, "videos": entry.get("videos"), "keyword": entry.get("keyword") or kw,
+                        "cached": True, "offline": True, "searchUrl": _search_url(kw)})
+    return jsonify({"map": map_name, "videos": [], "keyword": kw, "cached": False, "offline": True,
+                    "searchUrl": _search_url(kw)})
+
+
+
+# ------------------------------------------------------------------ music box (hottest online playlist)
+MUSIC_BOX_TTL = 12 * 3600
+
+
+def _music_box_cache_path():
+    return paths.DATA / "music_box.json"
+
+
+def _music_box_cache_read():
+    for cand in (_music_box_cache_path(), paths.RES / "data" / "music_box.json"):
+        try:
+            d = json.loads(cand.read_text(encoding="utf-8"))
+            return d.get("box") or d
+        except Exception:
+            continue
+    return {}
+
+
+def _music_box_cache_write(box):
+    try:
+        paths.DATA.mkdir(parents=True, exist_ok=True)
+        _music_box_cache_path().write_text(json.dumps({"box": box}, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        log.exception("music box cache write failed")
+
+
+def _music_song_url(song_id):
+    try:
+        from urllib.parse import quote as _uq
+        u = ("https://music.163.com/api/song/enhance/player/url/v1?ids="
+             + _uq("[" + str(song_id) + "]") + "&level=exhigh&encodeType=aac")
+        r = requests.get(u, headers=UA, timeout=8)
+        d = r.json()
+        data = d.get("data") or []
+        if data and data[0].get("url"):
+            return data[0]["url"]
+    except Exception:
+        pass
+    return ""
+
+
+def _music_box_fetch():
+    """Hottest online playlist (音乐盒): music.163.com toplist sorted by playCount."""
+    r = requests.get("https://music.163.com/api/toplist", headers=UA, timeout=10)
+    d = r.json()
+    lists = [x for x in (d.get("list") or []) if x.get("id")]
+    if not lists:
+        return {}
+    lists.sort(key=lambda x: -(x.get("playCount") or 0))
+    top = lists[0]
+    r2 = requests.get(f"https://music.163.com/api/v6/playlist/detail?id={top['id']}", headers=UA, timeout=10)
+    pl = (r2.json() or {}).get("playlist") or {}
+    tracks = []
+    for t in (pl.get("tracks") or [])[:10]:
+        tid = t.get("id")
+        if not tid:
+            continue
+        url = _music_song_url(tid)
+        if not url:
+            continue
+        art = " / ".join([a.get("name") for a in (t.get("ar") or []) if a.get("name")])
+        tracks.append({
+            "id": tid, "name": t.get("name") or "", "artist": art,
+            "duration": int((t.get("dt") or 0) / 1000),
+            "cover": (t.get("al") or {}).get("picUrl") or "",
+            "url": url,
+        })
+    return {
+        "name": top.get("name") or "", "id": top.get("id"),
+        "playCount": top.get("playCount") or 0,
+        "cover": top.get("coverImgUrl") or "",
+        "tracks": tracks,
+        "ts": int(time.time()),
+    }
+
+
+@app.get("/api/music-box")
+def music_box():
+    entry = _music_box_cache_read() or {}
+    fresh = bool(entry.get("tracks")) and (time.time() - (entry.get("ts") or 0) < MUSIC_BOX_TTL)
+    no_internet = os.environ.get("ROUNDLAB_NO_NET") == "1"
+    if fresh and request.args.get("refresh") != "1":
+        return jsonify({"ok": True, "cached": True, "offline": False, "box": entry})
+    if no_internet:
+        return jsonify({"ok": bool(entry.get("tracks")), "cached": bool(entry.get("tracks")),
+                        "offline": True, "box": entry})
+    try:
+        box = _music_box_fetch()
+        if box and box.get("tracks"):
+            _music_box_cache_write(box)
+            return jsonify({"ok": True, "cached": False, "offline": False, "box": box})
+    except Exception:
+        log.exception("music box fetch failed")
+    if entry.get("tracks"):
+        return jsonify({"ok": True, "cached": True, "offline": True, "box": entry})
+    return jsonify({"ok": False, "cached": False, "offline": True, "box": entry})
+
+
 @app.post("/api/upload")
 def upload():
     f = request.files.get("file")

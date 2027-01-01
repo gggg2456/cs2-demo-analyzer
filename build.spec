@@ -10,6 +10,10 @@ datas = [
     ("VERSION", "."),
     ("data/pro_players.json", "data"),
     ("data/pro_teams.json", "data"),
+    ("data/site_videos.json", "data"),
+    ("data/utility_teach.json", "data"),
+    ("data/utility_videos.json", "data"),
+    ("data/music_box.json", "data"),
 ]
 
 hiddenimports = [

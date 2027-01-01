@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 分析</title>
-<link rel="stylesheet" href="/static/style.css?v=84">
+<link rel="stylesheet" href="/static/style.css?v=85">
 </head>
 <body class="hud-page">
 
@@ -55,6 +55,7 @@
       </div>
       <nav class="tabs" id="tabs">
         <button data-tab="path" class="active">走位与道具</button>
+        <button data-tab="teach">爆点教学</button>
         <button data-tab="heatmap">热力图</button>
         <button data-tab="economy">经济账本</button>
         <button data-tab="matrix">对枪矩阵</button>
@@ -151,6 +152,30 @@
         </div>
         <div class="grenade-list" id="grenadeList"></div>
       </div>
+
+      <div class="panel" data-panel="teach" hidden>
+        <div class="panel-bar">
+          <div class="seg" id="teachSeg">
+            <button data-site="A" class="active">A 点</button>
+            <button data-site="B">B 点</button>
+          </div>
+          <span class="hint" id="teachHint"></span>
+        </div>
+        <div class="teach-scroll">
+          <div class="teach-title">基础爆点进攻 · 六步</div>
+          <div class="teach-steps" id="teachSteps"></div>
+          <div class="teach-videos" id="teachVideos">
+            <div class="teach-title">相关爆点视频 <span class="muted" id="teachVideoHint">（B站搜索结果）</span></div>
+            <div class="teach-video-list" id="teachVideoList"></div>
+          </div>
+          <div class="teach-grid">
+            <div class="teach-card" id="teachData"></div>
+            <div class="teach-card teach-basics" id="teachBasics"></div>
+          </div>
+          <div class="teach-title">本场样例回合 <span class="muted">（点一下跳到进点前 3 秒）</span></div>
+          <div class="teach-rounds" id="teachRounds"></div>
+        </div>
+      </div>
     </div>
 
     <!-- ============================ persistent AI coach (30%) -->
@@ -228,6 +253,6 @@
 }}
 </script>
 <script type="module" src="/static/three-view.js"></script>
-<script src="/static/replay.js?v=85"></script>
+<script src="/static/replay.js?v=93"></script>
 </body>
 </html>

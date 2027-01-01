@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CS2 Demo Analyzer · 上传</title>
-<link rel="stylesheet" href="/static/style.css?v=58">
+<link rel="stylesheet" href="/static/style.css?v=92">
 </head>
 <body class="upload-page">
 
@@ -15,6 +15,32 @@
     <div class="splash-sub">本地解析引擎启动中 · 不会上传任何文件</div>
     <div class="splash-bar"><i id="splashFill"></i></div>
     <div class="splash-tip" id="splashTip">正在唤醒 Awpy 解析器…</div>
+  </div>
+</div>
+
+<button class="acc-btn" id="accBtn" type="button">👤 账户</button>
+
+<div class="acc-panel" id="accPanel" hidden>
+  <div class="acc-head"><b>账户</b><button class="ghost small" id="accClose" type="button">×</button></div>
+  <div class="acc-sec">
+    <div class="acc-label">绑定 Stego / Steat 账户</div>
+    <div class="acc-row">
+      <input id="accSteamid" placeholder="SteamID64（如 76561198074762801）" spellcheck="false">
+      <button class="primary small" id="accBind" type="button">绑定</button>
+      <button class="ghost small" id="accUnbind" type="button">解绑</button>
+    </div>
+    <div class="acc-status muted" id="accStatus">未绑定</div>
+  </div>
+  <div class="acc-sec">
+    <div class="acc-label">库存与饰品价格 <button class="ghost small" id="accRefresh" type="button">刷新</button></div>
+    <div class="acc-total" id="accTotal">总价：—</div>
+    <div class="acc-items" id="accItems"></div>
+    <div class="acc-row">
+      <input id="accItemName" placeholder="饰品名（如 AK-47 Redline）" spellcheck="false">
+      <input id="accItemPrice" placeholder="价格 ¥" type="number" step="0.01">
+      <button class="primary small" id="accAdd" type="button">添加</button>
+    </div>
+    <div class="acc-note" id="accNote">在线库存/平台价格需要能连到 Steat 社区；当前离线时可手动记录每个饰品的价格，联网后点「刷新」重试。</div>
   </div>
 </div>
 
@@ -63,11 +89,68 @@
   </div>
   <p id="err" class="err" hidden></p>
 
-  <footer class="foot muted">Version 1.0.21 · Powered by awpy</footer>
+  <button class="ut-entry" id="utEntry" type="button">
+    <span class="ut-ic">🎓</span>
+    <span class="ut-en"><b>道具教学专区</b><small>网上教程 · 烟 / 火 / 闪 / 雷</small></span>
+    <span class="ut-go">进入 ›</span>
+  </button>
+
+  <footer class="foot muted">Version 1.0.34 · Powered by awpy</footer>
   <span id="ver" hidden></span>
 </main>
 
+<div class="tpage" id="tpage" hidden>
+  <div class="tpage-head">
+    <button class="ghost small" id="tpBack" type="button">← 返回</button>
+    <b class="tpage-title">道具教学专区</b>
+    <span class="muted tpage-sub">网上的道具教学教程（B 站搜索结果）</span>
+    <button class="ghost small tp3d-bt" id="tp3dBtn" type="button">🎯 3D 爆点图</button>
+  </div>
+  <div class="tpage-maps" id="tpMaps"></div>
+  <div class="tp3d-wrap" id="tp3dWrap" hidden>
+    <div class="tp3d-bar">
+      <b>3D 爆点图</b>
+      <span class="muted" id="tp3dHint"></span>
+      <button class="ghost small" id="tp3dClose" type="button">收起</button>
+    </div>
+    <div class="tp3d-stage" id="tp3dStage"><canvas id="tp3dCanvas"></canvas></div>
+    <div class="tp3d-legend">
+      <i class="lg-t"></i>T 方（黄）　<i class="lg-ct"></i>CT 方（蓝）　
+      <i class="lg-smoke"></i>烟团（烟圈 144u）　<i class="lg-fire"></i>火（150u）　<i class="lg-flash"></i>闪
+    </div>
+  </div>
+  <div class="tpage-body">
+    <div class="tpage-hint" id="tpHint"></div>
+    <div class="tpage-list" id="tpList"></div>
+  </div>
+</div>
+
+<button class="mb-btn" id="mbBtn" type="button">🎵 音乐盒 <span class="mb-mini" id="mbMini">—</span></button>
+<div class="mb-panel" id="mbPanel" hidden>
+  <div class="mb-head">
+    <b>音乐盒</b>
+    <span class="muted" id="mbBoxName"></span>
+    <button class="ghost small" id="mbClose" type="button">×</button>
+  </div>
+  <div class="mb-now" id="mbNow">—</div>
+  <div class="mb-ctrl">
+    <button class="ghost small" id="mbPrev" type="button">‹ 上一首</button>
+    <button class="primary small" id="mbPlay" type="button">▶ 播放</button>
+    <button class="ghost small" id="mbNext" type="button">下一首 ›</button>
+    <label class="inline mb-vol">音量 <input id="mbVol" type="range" min="0" max="100" value="35"></label>
+  </div>
+  <div class="mb-list" id="mbList"></div>
+</div>
+<audio id="mbAudio" hidden></audio>
+
 <div id="toast" class="toast" hidden></div>
-<script src="/static/app.js?v=59"></script>
+<script type="importmap">
+{"imports": {
+  "three": "/assets/vendor/three.module.js",
+  "three/addons/": "/assets/vendor/"
+}}
+</script>
+<script type="module" src="/static/three-nades.js?v=1"></script>
+<script src="/static/app.js?v=92"></script>
 </body>
 </html>
